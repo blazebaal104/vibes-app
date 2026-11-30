@@ -32,6 +32,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateMapOf
@@ -108,6 +109,7 @@ fun ListenLobbyScreen(id: String) {
     val profiles = remember { mutableStateMapOf<String, Profile>() }
     var picking by remember { mutableStateOf(false) }
     var pickPlaylist by remember { mutableStateOf(false) }
+    var pickAlbum by remember { mutableStateOf(false) }
     var inviting by remember { mutableStateOf(false) }
     var crownFor by remember { mutableStateOf<String?>(null) }
     var calib by remember { mutableStateOf(lobbies.calibrationMs.toFloat()) }
@@ -182,6 +184,7 @@ fun ListenLobbyScreen(id: String) {
                         Row(Modifier.padding(top = 10.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                             Pill("🔎 Brano", true, { picking = true })
                             Pill("📚 Playlist", false, { pickPlaylist = true })
+                            Pill("💿 Album", false, { pickAlbum = true })
                         }
                     }
                 }
@@ -217,6 +220,10 @@ fun ListenLobbyScreen(id: String) {
     if (picking) GlobalSongPicker(onDismiss = { picking = false }) { s ->
         picking = false
         scope.launch { lobbies.play(listOf(s)) }
+    }
+    if (pickAlbum) LobbyAlbumPicker(onDismiss = { pickAlbum = false }) { songs ->
+        pickAlbum = false
+        scope.launch { lobbies.play(songs) }
     }
     if (pickPlaylist) {
         val pls by app.library.playlists.collectAsState()
@@ -262,5 +269,65 @@ fun ListenLobbyScreen(id: String) {
             text = { Text("${profiles[uid]?.name ?: "Questo amico"} diventerà il re e sceglierà la musica.") },
             confirmButton = { TextButton(onClick = { crownFor = null; scope.launch { runCatching { lobbies.transfer(uid) }.onFailure { app.nav.toast(it.message ?: "Errore") } } }) { Text("Passa la corona") } },
             dismissButton = { TextButton(onClick = { crownFor = null; scope.launch { lobbies.kick(uid) } }) { Text("Togli dalla lobby") } })
+    }
+}
+
+
+/**
+ * The king picks an album for the whole lobby: your saved albums first, or search any album.
+ * (Albums could not be played in a lobby at all: only single songs and playlists.)
+ */
+@Composable
+private fun LobbyAlbumPicker(onDismiss: () -> Unit, onPick: (List<dev.brahmkshatriya.echo.vibes.backend.SongRef>) -> Unit) {
+    val app = LocalApp.current
+    val scope = rememberCoroutineScope()
+    val saved by app.library.albums.collectAsState()
+    var query by remember { mutableStateOf("") }
+    var results by remember { mutableStateOf<List<dev.brahmkshatriya.echo.vibes.music.DeezerPublic.AlbumBrief>>(emptyList()) }
+    var loading by remember { mutableStateOf<Long?>(null) }
+    LaunchedEffect(query) {
+        if (query.isBlank()) { results = emptyList(); return@LaunchedEffect }
+        kotlinx.coroutines.delay(300)
+        results = runCatching { app.deezer.searchAlbums(query, 25) }.getOrDefault(emptyList())
+    }
+    fun choose(id: Long) {
+        if (loading != null) return
+        loading = id
+        scope.launch {
+            val a = runCatching { app.deezer.album(id) }.getOrNull()
+            val songs = a?.tracks?.map { it.toSongRef() }.orEmpty()
+            loading = null
+            if (songs.isEmpty()) app.nav.toast("Non riesco ad aprire questo album") else onPick(songs)
+        }
+    }
+    AlertDialog(onDismissRequest = onDismiss, title = { Text("Fai partire un album") },
+        text = {
+            Column {
+                OutlinedTextField(query, { query = it }, singleLine = true, placeholder = { Text("Cerca un album…") },
+                    modifier = Modifier.fillMaxWidth())
+                Spacer(Modifier.height(8.dp))
+                LazyColumn(Modifier.height(360.dp)) {
+                    if (query.isBlank()) {
+                        if (saved.isEmpty()) item {
+                            Text("Cerca un album, oppure salvane qualcuno nella Libreria per averli qui.",
+                                style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        } else item { Text("I tuoi album", style = MaterialTheme.typography.labelLarge, modifier = Modifier.padding(vertical = 4.dp)) }
+                        items(saved, key = { "s${it.id}" }) { a -> AlbumPickRow(a.cover, a.title, a.artist, loading == a.id) { choose(a.id) } }
+                    } else items(results, key = { "r${it.id}" }) { a -> AlbumPickRow(a.cover, a.title, a.artist, loading == a.id) { choose(a.id) } }
+                }
+            }
+        }, confirmButton = { TextButton(onClick = onDismiss) { Text("Chiudi") } })
+}
+
+@Composable
+private fun AlbumPickRow(cover: String?, title: String, artist: String, busy: Boolean, onClick: () -> Unit) {
+    Row(Modifier.fillMaxWidth().bouncy(onClick).padding(vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+        Cover(cover, Modifier.size(48.dp))
+        Spacer(Modifier.width(10.dp))
+        Column(Modifier.weight(1f)) {
+            Text(title, maxLines = 1, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.titleSmall)
+            if (artist.isNotBlank()) Text(artist, maxLines = 1, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        }
+        if (busy) androidx.compose.material3.CircularProgressIndicator(Modifier.size(20.dp), strokeWidth = 2.dp)
     }
 }

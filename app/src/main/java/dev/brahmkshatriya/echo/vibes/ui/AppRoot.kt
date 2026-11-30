@@ -353,6 +353,16 @@ suspend fun handleLink(app: AppState, uri: Uri) {
         }
         "playlist" -> parts.firstOrNull()?.let { nav.openOn(Route.Library, Route.SharedPlaylist(it)) }
         "user" -> parts.firstOrNull()?.let { nav.openOn(Route.Friends, Route.Profile(it)) }
+        // a song shared from Vibes (link on the Vibes site → "Apri in Vibes"): it starts playing here
+        "track" -> parts.firstOrNull()?.let { id ->
+            val song = runCatching { app.deezer.track(id)?.toSongRef() }.getOrNull()
+            if (song != null) { app.engine.playAll(listOf(song)); nav.playerOpen = true } else nav.toast("Brano non trovato")
+        }
+        "upload" -> parts.firstOrNull()?.let { id ->
+            val u = runCatching { app.social.uploadById(id) }.getOrNull()
+            if (u != null) { app.engine.playAll(listOf(dev.brahmkshatriya.echo.vibes.music.VibesUploads.songOf(u))); nav.playerOpen = true }
+            else nav.toast("Brano non trovato (forse è stato eliminato)")
+        }
         "lobby" -> parts.firstOrNull()?.let { nav.openOn(Route.Friends, Route.ListenLobby(it)) }
         "challenge" -> if (parts.size >= 2) {
             val (game, lobby) = parts[0] to parts[1]

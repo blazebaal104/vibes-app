@@ -57,8 +57,29 @@ import dev.brahmkshatriya.echo.vibes.backend.SongRef
 import dev.brahmkshatriya.echo.vibes.music.MusicEngine
 import kotlinx.coroutines.launch
 
+/** The Vibes website: shared links open there (and from there in the app, or the download page). */
+const val VIBES_SITE = "https://blazebaal104.github.io/vibes-site/"
+
+private fun enc(v: String) = java.net.URLEncoder.encode(v, "UTF-8")
+
+/**
+ * A link to a song that opens VIBES, not Deezer: a page on the Vibes site with cover, title and a
+ * preview, an "Apri in Vibes" button (straight into the app if installed) and the download otherwise.
+ */
+fun songLink(song: SongRef): String? = when {
+    dev.brahmkshatriya.echo.vibes.music.VibesUploads.isUpload(song.id) ->
+        VIBES_SITE + "s.html?u=" + enc(song.id.removePrefix(dev.brahmkshatriya.echo.vibes.music.VibesUploads.PREFIX)) +
+            "&t=" + enc(song.title) + "&a=" + enc(song.artist) + (song.cover?.let { "&c=" + enc(it) } ?: "")
+    song.ext == MusicEngine.DEEZER && song.id.isNotEmpty() && song.id.all(Char::isDigit) ->
+        VIBES_SITE + "s.html?d=" + song.id + "&t=" + enc(song.title) + "&a=" + enc(song.artist)
+    else -> null
+}
+
+fun playlistLink(id: String, name: String) = VIBES_SITE + "s.html?p=" + enc(id) + "&t=" + enc(name)
+fun inviteLink(code: String) = VIBES_SITE + "s.html?i=" + enc(code)
+
 fun externalText(song: SongRef): String {
-    val web = if (song.ext == MusicEngine.DEEZER) "\nhttps://www.deezer.com/track/${song.id}" else ""
+    val web = songLink(song)?.let { "\n$it" } ?: ""
     return "🎧 Ascolta \"${song.title}\" di ${song.artist} su Vibes$web"
 }
 
@@ -179,7 +200,7 @@ fun ShareSheet(item: ShareItem, onDismiss: () -> Unit) {
                         scope.launch {
                             runCatching { app.social.publishPlaylist(SharedPlaylist(name = item.playlist.name, tracks = item.playlist.songs)) }
                                 .onSuccess {
-                                    shareToApps(context, "🎶 Ti ho condiviso la playlist \"${it.name}\" su Vibes: vibes://playlist/${it.id}")
+                                    shareToApps(context, "🎶 Ti ho condiviso la playlist \"${it.name}\" su Vibes:\n${playlistLink(it.id, it.name)}")
                                 }.onFailure { app.nav.toast(it.message ?: "Errore") }
                         }
                     }

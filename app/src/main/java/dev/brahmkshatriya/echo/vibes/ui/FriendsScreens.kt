@@ -203,7 +203,7 @@ fun FriendsScreen() {
 }
 
 fun inviteText(p: Profile) =
-    "Aggiungimi su Vibes! 🎧\nIl mio codice è ${p.inviteCode}\nOppure apri: vibes://invite/${p.inviteCode}"
+    "Aggiungimi su Vibes! 🎧\nIl mio codice è ${p.inviteCode}\nOppure apri: ${inviteLink(p.inviteCode)}"
 
 @Composable
 fun AddFriendScreen() {
