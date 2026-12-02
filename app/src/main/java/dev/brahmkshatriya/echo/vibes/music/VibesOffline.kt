@@ -65,8 +65,12 @@ object VibesOffline {
         }.getOrDefault(emptyList()).filter { File(it.file).exists() }.associateBy { it.song.key }
     }
 
+    @Synchronized // called from the download worker and from the UI (remove)
     private fun save() = runCatching {
-        indexFile.writeText(Supa.json.encodeToString(_entries.value.values.toList()))
+        // tmp + rename: a crash mid-write used to leave a broken index = every download "forgotten"
+        val tmp = File(dir, "index.json.tmp")
+        tmp.writeText(Supa.json.encodeToString(_entries.value.values.toList()))
+        if (!tmp.renameTo(indexFile)) { indexFile.delete(); tmp.renameTo(indexFile) }
     }
 
     /** Local file of a downloaded song, used by the player. Safe to call from any thread. */
@@ -111,8 +115,13 @@ object VibesOffline {
         _states.update { it + (song.key to State.Downloading(0f)) }
         val tmp = File(dir, "${song.ext}_${song.id}.part")
         val out = File(dir, "${song.ext}_${song.id}.audio")
-        val (full, total) = fetchAudio(song, tmp) { p -> _states.update { it + (song.key to State.Downloading(p)) } }
-        tmp.renameTo(out)
+        val (full, total) = try {
+            fetchAudio(song, tmp) { p -> _states.update { it + (song.key to State.Downloading(p)) } }
+        } catch (e: Throwable) {
+            tmp.delete() // failed downloads left their partial file in storage forever
+            throw e
+        }
+        if (!tmp.renameTo(out)) { out.delete(); tmp.renameTo(out) }
         // keep the full track (with its Deezer extras) so the player can show it without network
         val stored = song.copy(data = runCatching { full.toJson() }.getOrNull() ?: song.data)
         _entries.update { it + (song.key to Entry(stored, out.absolutePath, total)) }

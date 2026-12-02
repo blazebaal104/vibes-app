@@ -10,6 +10,7 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.withLock
 import kotlinx.serialization.Serializable
 import java.io.File
 import java.util.UUID
@@ -210,11 +211,29 @@ class VibesLibrary(context: Context) {
         _playlists.value = s.playlists; _liked.value = s.liked
         _recent.value = s.recent; _searches.value = s.searches; _artists.value = s.artists
         _albums.value = s.albums; _folders.value = s.folders; _opened.value = s.opened
+        save()
+    }
+
+    private val saveLock = kotlinx.coroutines.sync.Mutex()
+    private val dirty = java.util.concurrent.atomic.AtomicBoolean(false)
+
+    /**
+     * One writer at a time, always writing the LATEST state. Before, every change launched its own
+     * write to the same .tmp file: two at once could interleave (corrupt JSON = empty library at the
+     * next start) or an older snapshot could be renamed last (a like or a playlist edit lost, e.g.
+     * when the account sync and a tap changed the library together). A burst of changes (dragging
+     * songs in a playlist, a sync merge) becomes a single write.
+     */
+    private fun save() {
+        dirty.set(true)
         scope.launch {
-            runCatching {
-                val tmp = File(file.parentFile, file.name + ".tmp")
-                tmp.writeText(json.encodeToString(LibraryFile.serializer(), state.value))
-                tmp.renameTo(file)
+            saveLock.withLock {
+                if (!dirty.getAndSet(false)) return@withLock
+                runCatching {
+                    val tmp = File(file.parentFile, file.name + ".tmp")
+                    tmp.writeText(json.encodeToString(LibraryFile.serializer(), state.value))
+                    if (!tmp.renameTo(file)) { file.delete(); tmp.renameTo(file) }
+                }
             }
         }
     }
@@ -317,15 +336,18 @@ class VibesLibrary(context: Context) {
     // ---------------------------------------------------------------- account sync
 
     /** What goes to the account (without the heavy per-song playback data). */
-    fun syncDoc(): LibrarySyncDoc = state.value.let { s ->
-        LibrarySyncDoc(
-            s.playlists.map { p -> p.copy(songs = p.songs.map { it.copy(data = null) }) },
-            s.liked.map { it.copy(data = null) }, s.albums, s.folders, s.artists, s.stamps, s.removed,
-        )
-    }
+    fun syncDoc(): LibrarySyncDoc = docOf(state.value)
+
+    private fun docOf(s: LibraryFile) = LibrarySyncDoc(
+        s.playlists.map { p -> p.copy(songs = p.songs.map { it.copy(data = null) }) },
+        s.liked.map { it.copy(data = null) }, s.albums, s.folders, s.artists, s.stamps, s.removed,
+    )
 
     /** The merged library from the account: replaces the synced part, keeps this device's song data. */
-    fun applySync(d: LibrarySyncDoc) = change(stamp = false) { s ->
+    fun applySync(synced: LibrarySyncDoc) = change(stamp = false) { s ->
+        // merged again with the library as it is NOW: a like or a playlist edit made while the sync
+        // was waiting for the server used to be overwritten by the older snapshot (lost)
+        val d = dev.brahmkshatriya.echo.vibes.backend.LibrarySync.merge(docOf(s), synced)
         val local = (s.playlists.flatMap { it.songs } + s.liked + s.recent).filter { it.data != null }.associateBy { it.key }
         fun SongRef.withData() = if (data == null) local[key] ?: this else this
         s.copy(

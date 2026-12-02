@@ -66,7 +66,9 @@ class LibrarySync(private val supa: Supa, private val library: VibesLibrary) {
             newStamp = (supa.select("vibes_library_sync", "user_id=eq.$me&select=updated_at").firstOrNull() as? JsonObject)?.str("updated_at")
         }
         seenStamp = newStamp
-        lastLocal = library.syncDoc()
+        // what was synced, not the library now: a change made during this sync must still look
+        // "new" to the next check, or it was never uploaded (until the next edit)
+        lastLocal = merged
     }
 
     companion object {

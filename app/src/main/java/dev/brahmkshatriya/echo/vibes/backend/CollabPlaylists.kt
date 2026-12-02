@@ -42,8 +42,16 @@ class CollabPlaylists(private val supa: Supa, private val library: VibesLibrary)
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val mutex = Mutex()
 
+    /**
+     * Changes to shared playlists go to the server ONE AT A TIME, in the order they were made.
+     * Each used to get its own coroutine: "add X" then "remove X" could reach the server reversed
+     * (X stayed in the playlist for everyone), and an older answer could overwrite a newer edit.
+     */
+    private val ops = kotlinx.coroutines.channels.Channel<Pair<String, VibesLibrary.CollabOp>>(kotlinx.coroutines.channels.Channel.UNLIMITED)
+
     init {
-        library.onCollabOp = { id, op -> scope.launch { runCatching { apply(id, op) } } }
+        library.onCollabOp = { id, op -> ops.trySend(id to op) }
+        scope.launch { for ((id, op) in ops) runCatching { apply(id, op) } }
         scope.launch {
             supa.realtime.changes.collect { c ->
                 if (c.table != TABLE) return@collect

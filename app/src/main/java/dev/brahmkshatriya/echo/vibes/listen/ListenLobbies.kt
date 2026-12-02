@@ -82,7 +82,11 @@ data class ListenInvite(
  */
 class ListenLobbies(private val supa: Supa, private val context: Context) {
     private val json = Supa.json
-    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main)
+    // commands from headphones / notification / mini player (gate, player listener) launch host
+    // actions here: a network error in them crashed the app, now it is only logged
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main + kotlinx.coroutines.CoroutineExceptionHandler { _, e ->
+        android.util.Log.w("VibesLobby", "lobby action failed", e)
+    })
     private val prefs = context.getSharedPreferences("vibes_lobby", Context.MODE_PRIVATE)
 
     private val _lobby = MutableStateFlow<ListenLobby?>(null)

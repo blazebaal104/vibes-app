@@ -278,7 +278,7 @@ fun LazyListScope.vibesSettings() {
     // ---------------- privacy
     item { Header("Privacy e social", "🔒") }
     item { val s = LocalSettings.current; SwitchRow("Sessione privata", "Non salva la cronologia e non mostra cosa ascolti", s.privateSession) { b ->
-        upd { it.copy(privateSession = b) }; if (b) VibesGraph.social.setNowPlaying(null)
+        upd { it.copy(privateSession = b) }; if (b) { VibesGraph.social.setNowPlaying(null); VibesGraph.social.publishLive(null) }
     } }
     item { PrivacySwitch("Mostra cosa sto ascoltando", "Gli amici vedono il brano in riproduzione") { p, b -> p.copy(nowPlaying = b) } }
     item { PrivacySwitch("Statistiche della settimana", "Visibili sul tuo profilo (solo la settimana in corso)") { p, b -> p.copy(weekStats = b) } }

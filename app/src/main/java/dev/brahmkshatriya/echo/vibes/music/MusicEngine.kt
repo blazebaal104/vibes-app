@@ -246,6 +246,9 @@ class MusicEngine(
         if (tracks.isEmpty()) return
         if (extId == DEEZER && !DeezerAuth.canPlay()) return
         runCatching { if (dev.brahmkshatriya.echo.vibes.VibesGraph.studio.isActive) dev.brahmkshatriya.echo.vibes.VibesGraph.studio.stop() }
+        // not a Vibes playlist: forget the previous one, or stats and the live card kept crediting
+        // songs to a playlist that was no longer playing (when the song was also in it)
+        dev.brahmkshatriya.echo.vibes.VibesGraph.playContext = null
         if (tracks.size == 1) { playSingle(extId, tracks.first(), context); return }
         session = null
         player.setQueue(extId, tracks, index, context, contextStart = true)
@@ -300,9 +303,10 @@ class MusicEngine(
         dev.brahmkshatriya.echo.vibes.VibesGraph.playContext = ctx?.let {
             PlayContext(it.id, it.name, it.cover ?: it.songs.firstOrNull()?.cover, it.songs.map { s -> s.key }.toSet())
         }
-        val ext = songs[index.coerceIn(0, songs.size - 1)].ext
         val list = if (shuffle) songs.shuffled() else songs
         val start = if (shuffle) 0 else index.coerceIn(0, list.size - 1)
+        // the extension of the song that actually starts (with shuffle it isn't songs[index])
+        val ext = list[start].ext
         if (list.size == 1) { playSingle(ext, list.first().toTrack(), null); return }
         session = Session(list, start, ctx, shuffle)
         // the whole playlist goes to the player (it still starts at the tapped song), so that shuffle

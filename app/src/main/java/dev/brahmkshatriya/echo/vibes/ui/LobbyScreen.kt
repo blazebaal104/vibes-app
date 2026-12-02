@@ -114,6 +114,15 @@ fun ListenLobbyScreen(id: String) {
     var crownFor by remember { mutableStateOf<String?>(null) }
     var calib by remember { mutableStateOf(lobbies.calibrationMs.toFloat()) }
 
+    /** Lobby buttons: without connection they used to crash the app; now they show a message. */
+    fun act(block: suspend () -> Unit) {
+        scope.launch {
+            runCatching { block() }.onFailure {
+                if (it !is kotlinx.coroutines.CancellationException) app.nav.toast("Non riesco a contattare la lobby, riprova")
+            }
+        }
+    }
+
     LaunchedEffect(id) {
         runCatching {
             if (members.none { it.userId == app.social.uid } || lobby?.id != id) lobbies.join(id, app.engine)
@@ -174,12 +183,12 @@ fun ListenLobbyScreen(id: String) {
                     }
                     if (isHost) {
                         Row(Modifier.padding(top = 12.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(14.dp)) {
-                            IconButton(onClick = { scope.launch { lobbies.skip(-1) } }) { Icon(Icons.Rounded.SkipPrevious, "Precedente", Modifier.size(34.dp)) }
+                            IconButton(onClick = { act { lobbies.skip(-1) } }) { Icon(Icons.Rounded.SkipPrevious, "Precedente", Modifier.size(34.dp)) }
                             Box(Modifier.size(64.dp).clip(CircleShape).background(Brush.linearGradient(listOf(Color(0xFF8E7BFF), Color(0xFFFF4FD8))))
-                                .bouncy({ scope.launch { lobbies.togglePlay() } }), contentAlignment = Alignment.Center) {
+                                .bouncy({ act { lobbies.togglePlay() } }), contentAlignment = Alignment.Center) {
                                 Icon(if (state?.playing == true) Icons.Rounded.Pause else Icons.Rounded.PlayArrow, "Play/Pausa", tint = Color.White, modifier = Modifier.size(36.dp))
                             }
-                            IconButton(onClick = { scope.launch { lobbies.skip(1) } }) { Icon(Icons.Rounded.SkipNext, "Successivo", Modifier.size(34.dp)) }
+                            IconButton(onClick = { act { lobbies.skip(1) } }) { Icon(Icons.Rounded.SkipNext, "Successivo", Modifier.size(34.dp)) }
                         }
                         Row(Modifier.padding(top = 10.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                             Pill("🔎 Brano", true, { picking = true })
@@ -219,11 +228,11 @@ fun ListenLobbyScreen(id: String) {
 
     if (picking) GlobalSongPicker(onDismiss = { picking = false }) { s ->
         picking = false
-        scope.launch { lobbies.play(listOf(s)) }
+        act { lobbies.play(listOf(s)) }
     }
     if (pickAlbum) LobbyAlbumPicker(onDismiss = { pickAlbum = false }) { songs ->
         pickAlbum = false
-        scope.launch { lobbies.play(songs) }
+        act { lobbies.play(songs) }
     }
     if (pickPlaylist) {
         val pls by app.library.playlists.collectAsState()
@@ -231,7 +240,7 @@ fun ListenLobbyScreen(id: String) {
             text = {
                 LazyColumn(Modifier.height(380.dp)) {
                     items(pls.filter { it.songs.isNotEmpty() }, key = { it.id }) { p ->
-                        Row(Modifier.fillMaxWidth().bouncy({ pickPlaylist = false; scope.launch { lobbies.play(p.songs) } }).padding(vertical = 8.dp),
+                        Row(Modifier.fillMaxWidth().bouncy({ pickPlaylist = false; act { lobbies.play(p.songs) } }).padding(vertical = 8.dp),
                             verticalAlignment = Alignment.CenterVertically) {
                             Cover(p.cover ?: p.songs.firstOrNull()?.cover, Modifier.size(44.dp))
                             Spacer(Modifier.width(10.dp))
@@ -268,7 +277,7 @@ fun ListenLobbyScreen(id: String) {
         AlertDialog(onDismissRequest = { crownFor = null }, title = { Text("👑 Passare la corona?") },
             text = { Text("${profiles[uid]?.name ?: "Questo amico"} diventerà il re e sceglierà la musica.") },
             confirmButton = { TextButton(onClick = { crownFor = null; scope.launch { runCatching { lobbies.transfer(uid) }.onFailure { app.nav.toast(it.message ?: "Errore") } } }) { Text("Passa la corona") } },
-            dismissButton = { TextButton(onClick = { crownFor = null; scope.launch { lobbies.kick(uid) } }) { Text("Togli dalla lobby") } })
+            dismissButton = { TextButton(onClick = { crownFor = null; act { lobbies.kick(uid) } }) { Text("Togli dalla lobby") } })
     }
 }
 

@@ -175,6 +175,7 @@ class Social(context: Context, val supa: Supa) {
 
     fun clear() {
         _me.value = null; hasProfile.value = null
+        admins.value = emptySet(); lastLive = null; openChat = null
         _friends.value = emptyList(); _requests.value = emptyList()
         _following.value = emptySet(); _followers.value = emptySet(); _people.value = emptyMap(); _stories.value = emptyList()
         _lastMessages.value = emptyMap(); _unread.value = emptyMap()
@@ -299,7 +300,25 @@ class Social(context: Context, val supa: Supa) {
         }
     }
 
+    @Volatile
     private var lastLive: String? = null
+
+    /**
+     * Live updates go through ONE worker that always sends the newest value: separate launches
+     * could reach the server out of order (a stale "playing X" landing after "stopped"), and a
+     * burst of changes (skip, skip, skip) becomes a single request.
+     */
+    private val liveQueue = kotlinx.coroutines.channels.Channel<Pair<String, kotlinx.serialization.json.JsonElement>>(
+        kotlinx.coroutines.channels.Channel.CONFLATED
+    )
+
+    init {
+        scope.launch {
+            for ((id, value) in liveQueue) {
+                runCatching { supa.update("vibes_profiles", "id=eq.$id", buildJsonObject { put("live", value) }) }
+            }
+        }
+    }
 
     /** Real-time playback state for friends (called by the player service). */
     fun publishLive(l: LiveListen?) {
@@ -308,15 +327,10 @@ class Social(context: Context, val supa: Supa) {
         val allowed = me?.privacy?.nowPlaying != false && !dev.brahmkshatriya.echo.vibes.VibesGraph.prefs.privateSession
         val value = if (allowed) l else null
         val encoded = value?.let { json.encodeToString(LiveListen.serializer(), it) }
-        if (encoded == null && lastLive == null) return
+        if (encoded == lastLive) return
         lastLive = encoded
-        scope.launch {
-            runCatching {
-                supa.update("vibes_profiles", "id=eq.$id", buildJsonObject {
-                    put("live", value?.let { json.encodeToJsonElement(LiveListen.serializer(), it) } ?: kotlinx.serialization.json.JsonNull)
-                })
-            }
-        }
+        val element = value?.let { json.encodeToJsonElement(LiveListen.serializer(), it) } ?: kotlinx.serialization.json.JsonNull
+        liveQueue.trySend(id to element)
     }
 
     /** Just the live state of someone (polled by their profile screen / listen-along). */
@@ -329,7 +343,8 @@ class Social(context: Context, val supa: Supa) {
     fun setNowPlaying(song: SongRef?) {
         val id = uid ?: return
         if (_me.value == null) return
-        if (_me.value?.privacy?.nowPlaying == false && song != null) return
+        // private session ("non mostra cosa ascolti") or "now playing" hidden in privacy
+        if (song != null && (_me.value?.privacy?.nowPlaying == false || dev.brahmkshatriya.echo.vibes.VibesGraph.prefs.privateSession)) return
         scope.launch {
             runCatching {
                 val patch = buildJsonObject {
@@ -599,7 +614,9 @@ class Social(context: Context, val supa: Supa) {
     suspend fun searchSamples(q: String, kind: String?, genre: String?, bpmMin: Int?, bpmMax: Int?): List<Sample> {
         val f = mutableListOf("select=*", "order=created_at.desc", "limit=100")
         if (q.isNotBlank()) {
-            val t = enc("*${q.trim().replace("*", "").replace(",", " ")}*")
+            // , ( ) and " are PostgREST syntax inside or=(...): a search for "(remix)" broke the query
+            val clean = q.trim().replace(Regex("[*,()\"]"), " ").trim()
+            val t = enc("*$clean*")
             f += "or=(name.ilike.$t,genre.ilike.$t,musical_key.ilike.$t)"
         }
         kind?.let { f += "kind=eq.$it" }
@@ -670,7 +687,10 @@ class Social(context: Context, val supa: Supa) {
             .mapNotNull { (it as JsonObject).str("story_id") }.toSet()
         val profiles = (_people.value + listOfNotNull(_me.value).associateBy { it.id })
         _stories.value = rows.groupBy { it.userId }.mapNotNull { (u, list) -> profiles[u]?.let { StoryGroup(it, list, seen) } }
-            .sortedWith(compareBy<StoryGroup>({ it.user.id != id }, { it.allSeen }, { -(it.stories.lastOrNull()?.createdAt?.hashCode() ?: 0) }))
+            // mine first, then unseen, then the most recent story first (ISO timestamps sort as text;
+            // the old key was the hash of the string, i.e. a random order)
+            .sortedWith(compareBy<StoryGroup>({ it.user.id != id }, { it.allSeen })
+                .thenByDescending { it.stories.lastOrNull()?.createdAt.orEmpty() })
     }
 
     /** Uploads a story photo/video and returns its public URL. */
@@ -860,11 +880,12 @@ class Social(context: Context, val supa: Supa) {
                     if (prev == null || prev.id <= m.id) cur + (other to m) else cur
                 }
                 if (c.type == "INSERT" && m.receiverId == id) {
-                    if (openChat == other) markRead(other)
+                    if (openChat == other) runCatching { markRead(other) }
                     else {
                         _unread.update { it + (other to ((it[other] ?: 0) + 1)) }
-                        markDelivered(other)
+                        // notify first: a failed "delivered" tick (network) used to swallow the notification
                         _incoming.emit(m)
+                        runCatching { markDelivered(other) }
                     }
                 }
             }
@@ -883,5 +904,5 @@ class Social(context: Context, val supa: Supa) {
     }
 
     fun friendName(id: String): String =
-        _friends.value.firstOrNull { it.id == id }?.name ?: "Un amico"
+        _friends.value.firstOrNull { it.id == id }?.name ?: _people.value[id]?.name ?: "Un amico"
 }

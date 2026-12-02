@@ -47,10 +47,13 @@ class UserStateSync(
     val version = MutableStateFlow(0)
 
     /** key -> when this device last changed it (or took the server's copy), and the server stamp seen. */
-    private val local = HashMap<String, Long>()
-    private val seen = HashMap<String, Long>()
+    // written by changed() on the UI thread and by sync() in the background at the same time: plain
+    // HashMaps could get corrupted, and saveStamps() failed with ConcurrentModificationException
+    // (silently: the stamps were not saved and the next start re-downloaded or re-uploaded everything)
+    private val local = java.util.concurrent.ConcurrentHashMap<String, Long>()
+    private val seen = java.util.concurrent.ConcurrentHashMap<String, Long>()
     /** Favourite samples: id -> when it was added (positive) or removed (negative). */
-    private val favMarks = HashMap<String, Long>()
+    private val favMarks = java.util.concurrent.ConcurrentHashMap<String, Long>()
 
     init {
         runCatching {

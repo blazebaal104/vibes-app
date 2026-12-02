@@ -84,7 +84,7 @@ private fun start(args: Array<String>) {
         player.playerState.current.filterNotNull().distinctUntilChangedBy { it.mediaItem.mediaId }.collect { cur ->
             runCatching {
                 val song = SongRef.from(cur.mediaItem.extensionId, cur.track)
-                VibesGraph.library.recordPlay(song)
+                if (!VibesGraph.prefs.privateSession) VibesGraph.library.recordPlay(song) // private session: no history
                 VibesGraph.social.setNowPlaying(song)
             }
         }

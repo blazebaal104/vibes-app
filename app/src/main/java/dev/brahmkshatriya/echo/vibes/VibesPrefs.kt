@@ -4,6 +4,7 @@ import android.content.Context
 import dev.brahmkshatriya.echo.vibes.backend.Supa
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.updateAndGet
 import kotlinx.serialization.Serializable
 
 /** Vibes' own look & behaviour settings (the player's audio settings live in Gladix's prefs). */
@@ -63,10 +64,12 @@ class VibesPrefs(context: Context) {
     @Volatile var onUserChange: (() -> Unit)? = null
 
     fun update(block: (VibesSettings) -> VibesSettings) {
-        val before = _state.value
-        _state.value = block(before)
-        sp.edit().putString("s", Supa.json.encodeToString(VibesSettings.serializer(), _state.value)).apply()
-        if (_state.value != before) onUserChange?.invoke()
+        // atomic read-modify-write: the account sync (background) and a tap in Settings at the same
+        // moment can't undo each other any more
+        var before = _state.value
+        val next = _state.updateAndGet { cur -> before = cur; block(cur) }
+        sp.edit().putString("s", Supa.json.encodeToString(VibesSettings.serializer(), next)).apply()
+        if (next != before) onUserChange?.invoke()
     }
 
     /** Settings arriving from the other device: applied without echoing them back. */

@@ -108,7 +108,9 @@ private suspend fun mediaFile(context: Context, m: Message, myId: String?): File
     val f = File(mediaDir(context), "${m.id}.${extFor(mime)}")
     if (f.exists() && f.length() > 0) return@withContext f
     val bytes = runCatching { dev.brahmkshatriya.echo.vibes.VibesGraph.social.fetchMedia(path) }.getOrNull() ?: return@withContext null
-    f.writeBytes(bytes)
+    // write next to it and rename: a half-written file (app closed mid-write) would look valid forever
+    val tmp = File(f.path + ".part")
+    if (runCatching { tmp.writeBytes(bytes); tmp.renameTo(f) }.getOrDefault(false) != true) { tmp.delete(); return@withContext null }
     if (m.receiverId == myId) runCatching { dev.brahmkshatriya.echo.vibes.VibesGraph.social.deleteMedia(path) }
     f
 }
@@ -137,6 +139,13 @@ fun ChatScreen(friendId: String) {
     var recordStart by remember { mutableStateOf(0L) }
     val current = currentSong()
 
+    // leaving the chat while holding the mic: stop the recorder (it kept the microphone busy)
+    DisposableEffect(Unit) {
+        onDispose {
+            recording?.let { (r, f) -> runCatching { r.stop() }; runCatching { r.release() }; f.delete() }
+            recording = null
+        }
+    }
     DisposableEffect(friendId) {
         app.social.openChat = friendId
         VibesNotifier.clear(context, friendId)
@@ -457,11 +466,14 @@ private fun VoiceNote(m: Message, myId: String?, fg: Color) {
                 if (playing) { player?.pause(); playing = false; return@bouncy }
                 scope.launch {
                     val f = mediaFile(context, m, myId) ?: return@launch
-                    val p = player ?: MediaPlayer().apply {
-                        setDataSource(f.absolutePath); prepare()
-                        setOnCompletionListener { playing = false }
-                    }.also { player = it }
-                    p.start(); playing = true
+                    // a damaged or unsupported file threw out of prepare() and crashed the app
+                    runCatching {
+                        val p = player ?: MediaPlayer().apply {
+                            setDataSource(f.absolutePath); prepare()
+                            setOnCompletionListener { playing = false }
+                        }.also { player = it }
+                        p.start(); playing = true
+                    }.onFailure { playing = false; player?.release(); player = null }
                 }
             }),
             contentAlignment = Alignment.Center
@@ -471,7 +483,8 @@ private fun VoiceNote(m: Message, myId: String?, fg: Color) {
         Row(Modifier.weight(1f).height(28.dp), horizontalArrangement = Arrangement.spacedBy(2.dp), verticalAlignment = Alignment.CenterVertically) {
             val seed = m.id.toInt()
             repeat(22) { i ->
-                val h = 0.25f + ((seed * 31 + i * 17) % 75) / 100f
+                // floorMod: with a negative seed the old % gave negative heights
+                val h = 0.25f + Math.floorMod(seed * 31 + i * 17, 75) / 100f
                 Box(Modifier.weight(1f).height((28 * h).dp).clip(RoundedCornerShape(2.dp)).background(fg.copy(alpha = if (playing) 0.95f else 0.55f)))
             }
         }

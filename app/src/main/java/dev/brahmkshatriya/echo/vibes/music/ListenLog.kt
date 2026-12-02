@@ -55,7 +55,21 @@ class ListenLog(context: Context, private val deezer: DeezerPublic) {
     private val json = Supa.json
     private val mutex = Mutex()
 
+    /**
+     * Changed from the player (add), the account sync (merge) and the stats lookups (picture and
+     * genre caches) on different threads: every change goes through [edit], so one can't
+     * overwrite another (a listen added while a sync merge or a genre lookup was saving was lost).
+     */
+    @Volatile
     private var data: LogFile = runCatching { json.decodeFromString(LogFile.serializer(), file.readText()) }.getOrDefault(LogFile())
+    private val lock = Any()
+
+    private fun edit(block: (LogFile) -> LogFile): LogFile {
+        var changed = false
+        val next = synchronized(lock) { val old = data; block(old).also { data = it; changed = it !== old } }
+        if (changed) save()
+        return next
+    }
     private val _listens = MutableStateFlow(data.listens)
     val listens = _listens.asStateFlow()
 
@@ -67,9 +81,7 @@ class ListenLog(context: Context, private val deezer: DeezerPublic) {
     fun add(l: Listen, length: Long = 0L): Boolean {
         val dur = length.takeIf { it > 0 } ?: l.song.duration?.takeIf { it > 0 } ?: 180_000L
         if (l.ms < dur / 3) return false
-        data = data.copy(listens = (data.listens + l).takeLast(25_000))
-        _listens.value = data.listens
-        save()
+        _listens.value = edit { it.copy(listens = (it.listens + l).takeLast(25_000)) }.listens
         // who made it, by ID (ready for the stats, asked once per song)
         if (ArtistIds.cached(l.song) == null) scope.launch { runCatching { ArtistIds.of(l.song) } }
         return true
@@ -79,7 +91,7 @@ class ListenLog(context: Context, private val deezer: DeezerPublic) {
     var onCleared: (() -> Unit)? = null
 
     fun clear() {
-        data = data.copy(listens = emptyList()); _listens.value = emptyList(); save()
+        edit { it.copy(listens = emptyList()) }; _listens.value = emptyList()
         onCleared?.invoke()
     }
 
@@ -92,21 +104,30 @@ class ListenLog(context: Context, private val deezer: DeezerPublic) {
      */
     fun merge(remote: List<Listen>): Int {
         if (remote.isEmpty()) return 0
-        val have = data.listens.mapTo(HashSet()) { it.at to it.song.key }
-        val fresh = remote.filter { (it.at to it.song.key) !in have }.distinctBy { it.at to it.song.key }
-        if (fresh.isEmpty()) return 0
-        data = data.copy(listens = (data.listens + fresh).sortedBy { it.at }.takeLast(25_000))
-        _listens.value = data.listens
-        save()
-        return fresh.size
+        var added = 0
+        val next = edit { cur ->
+            val have = cur.listens.mapTo(HashSet()) { it.at to it.song.key }
+            val fresh = remote.filter { (it.at to it.song.key) !in have }.distinctBy { it.at to it.song.key }
+            added = fresh.size
+            if (fresh.isEmpty()) cur else cur.copy(listens = (cur.listens + fresh).sortedBy { it.at }.takeLast(25_000))
+        }
+        if (added > 0) _listens.value = next.listens
+        return added
     }
 
-    private fun save() = scope.launch {
-        mutex.withLock {
-            runCatching {
-                val tmp = File(file.parentFile, file.name + ".tmp")
-                tmp.writeText(json.encodeToString(LogFile.serializer(), data))
-                tmp.renameTo(file)
+    private val dirty = java.util.concurrent.atomic.AtomicBoolean(false)
+
+    /** One writer, always the latest data; a burst of changes (genre lookups, a sync) = one write. */
+    private fun save() {
+        dirty.set(true)
+        scope.launch {
+            mutex.withLock {
+                if (!dirty.getAndSet(false)) return@withLock
+                runCatching {
+                    val tmp = File(file.parentFile, file.name + ".tmp")
+                    tmp.writeText(json.encodeToString(LogFile.serializer(), data))
+                    if (!tmp.renameTo(file)) { file.delete(); tmp.renameTo(file) }
+                }
             }
         }
     }
@@ -201,8 +222,7 @@ class ListenLog(context: Context, private val deezer: DeezerPublic) {
     private suspend fun artistPicture(id: Long): String? {
         data.artistImages["id:$id"]?.let { return it.ifBlank { null } }
         val img = runCatching { deezer.artistInfo(id)?.picture }.getOrNull()
-        data = data.copy(artistImages = data.artistImages + ("id:$id" to (img ?: "")))
-        save()
+        edit { it.copy(artistImages = it.artistImages + ("id:$id" to (img ?: ""))) }
         return img
     }
 
@@ -212,8 +232,7 @@ class ListenLog(context: Context, private val deezer: DeezerPublic) {
             deezer.searchArtists(name, 3).firstOrNull { it.name.equals(name, true) }?.picture
                 ?: deezer.searchArtists(name, 1).firstOrNull()?.picture
         }.getOrNull()
-        data = data.copy(artistImages = data.artistImages + (name to (img ?: "")))
-        save()
+        edit { it.copy(artistImages = it.artistImages + (name to (img ?: ""))) }
         return img
     }
 
@@ -225,8 +244,7 @@ class ListenLog(context: Context, private val deezer: DeezerPublic) {
             val t = trackId?.let { deezer.track(it) } ?: deezer.match(s.title, s.artist)
             t?.let { deezer.trackGenre(it.id) }
         }.getOrNull()
-        data = data.copy(genres = data.genres + (cacheKey to (g ?: "")))
-        save()
+        edit { it.copy(genres = it.genres + (cacheKey to (g ?: ""))) }
         return g
     }
 }

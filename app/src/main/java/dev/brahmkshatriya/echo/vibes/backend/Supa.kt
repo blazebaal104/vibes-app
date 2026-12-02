@@ -153,11 +153,14 @@ class Supa(context: Context) {
 
     suspend fun validToken(): String? = refreshMutex.withLock {
         val s = _session.value ?: return null
-        if (s.expiresAt - System.currentTimeMillis() / 1000 > 60) return s.accessToken
+        val left = s.expiresAt - System.currentTimeMillis() / 1000
+        if (left > 60) return s.accessToken
         return runCatching { refresh(s.refreshToken).accessToken }.getOrElse {
             Log.w(TAG, "refresh failed", it)
-            if (it is SupaException && (it.code == 400 || it.code == 401)) saveSession(null)
-            null
+            if (it is SupaException && (it.code == 400 || it.code == 401)) { saveSession(null); return null }
+            // network hiccup while refreshing: the old token is still good for a few seconds, use it
+            // instead of failing the request with "non hai effettuato l'accesso"
+            if (left > 5) s.accessToken else null
         }
     }
 
@@ -302,11 +305,16 @@ class Supa(context: Context) {
 
     inner class Realtime {
         private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
-        private var socket: WebSocket? = null
+        @Volatile private var socket: WebSocket? = null
         private var heartbeat: Job? = null
         private var reconnect: Job? = null
         private val ref = AtomicInteger(1)
-        private var wanted = false
+        @Volatile private var wanted = false
+        /** A connect() is running (token refresh + handshake): don't start a second socket. */
+        private val connecting = java.util.concurrent.atomic.AtomicBoolean(false)
+        /** Consecutive failed attempts, for the reconnect back-off (4 s, 8 s, … max 60 s). */
+        private val failures = AtomicInteger(0)
+        private val generation = AtomicInteger(0)
         private val _changes = MutableSharedFlow<Change>(extraBufferCapacity = 64)
         val changes = _changes.asSharedFlow()
         val connected = MutableStateFlow(false)
@@ -329,24 +337,44 @@ class Supa(context: Context) {
         fun start() {
             wanted = true
             if (socket != null) return
-            scope.launch { connect() }
+            if (!connecting.compareAndSet(false, true)) return
+            scope.launch {
+                try { connect() } finally { connecting.set(false) }
+            }
         }
 
         fun stop() {
             wanted = false
             heartbeat?.cancel(); reconnect?.cancel()
-            socket?.close(1000, null); socket = null
+            generation.incrementAndGet()
+            val s = socket
+            socket = null
+            s?.close(1000, null)
             connected.value = false
+            failures.set(0)
         }
 
         private suspend fun connect() {
-            val token = validToken() ?: return
-            val uid = userId ?: return
+            if (!wanted || socket != null) return
+            val token = validToken()
+            val uid = userId
+            if (token == null || uid == null) {
+                // offline at start-up (token refresh failed): try again later instead of giving up
+                // until the app restarts. Signed out: nothing to do.
+                if (_session.value != null) scheduleReconnect()
+                return
+            }
             val wsUrl = URL.replace("https://", "wss://") + "/realtime/v1/websocket?apikey=$KEY&vsn=1.0.0"
             val req = Request.Builder().url(wsUrl).build()
+            if (!wanted) return
+            // every socket gets a generation number: callbacks of an old socket (closed by stop() or
+            // replaced after a reconnect) must not touch the current one
+            val gen = generation.incrementAndGet()
             socket = http.newWebSocket(req, object : WebSocketListener() {
                 override fun onOpen(webSocket: WebSocket, response: Response) {
+                    if (gen != generation.get()) { webSocket.close(1000, null); return }
                     connected.value = true
+                    failures.set(0)
                     topics(uid).forEachIndexed { i, (table, filter) ->
                         val payload = buildJsonObject {
                             put("config", buildJsonObject {
@@ -365,11 +393,14 @@ class Supa(context: Context) {
                     }
                     heartbeat?.cancel()
                     heartbeat = scope.launch {
+                        var sentToken = token
                         while (isActive) {
                             delay(25_000)
                             send(webSocket, "phoenix", "heartbeat", JsonObject(emptyMap()))
-                            // keep the channel token fresh
-                            validToken()?.let { t ->
+                            // keep the channel token fresh: only when it actually changed (it is
+                            // refreshed about once an hour), not 9 messages every 25 s
+                            validToken()?.takeIf { it != sentToken }?.let { t ->
+                                sentToken = t
                                 topics(uid).indices.forEach { i ->
                                     send(webSocket, "realtime:vibes-$i", "access_token",
                                         buildJsonObject { put("access_token", t) })
@@ -380,6 +411,7 @@ class Supa(context: Context) {
                 }
 
                 override fun onMessage(webSocket: WebSocket, text: String) {
+                    if (gen != generation.get()) return
                     val msg = runCatching { json.parseToJsonElement(text).jsonObject }.getOrNull() ?: return
                     if (msg["event"]?.jsonPrimitive?.contentOrNull != "postgres_changes") return
                     val data = msg["payload"]?.jsonObject?.get("data")?.jsonObject ?: return
@@ -390,20 +422,36 @@ class Supa(context: Context) {
                     _changes.tryEmit(Change(table, type, record, old))
                 }
 
-                override fun onClosed(webSocket: WebSocket, code: Int, reason: String) = dropped()
+                override fun onClosing(webSocket: WebSocket, code: Int, reason: String) {
+                    webSocket.close(1000, null)
+                }
+                override fun onClosed(webSocket: WebSocket, code: Int, reason: String) = dropped(gen)
                 override fun onFailure(webSocket: WebSocket, t: Throwable, response: Response?) {
-                    Log.w(TAG, "realtime failure", t); dropped()
+                    Log.w(TAG, "realtime failure", t); dropped(gen)
                 }
             })
         }
 
-        private fun dropped() {
+        private fun dropped(gen: Int) {
+            // an old socket closing (after stop() or a reconnect) must not kill the current one
+            if (!generation.compareAndSet(gen, gen + 1)) return
             connected.value = false
             heartbeat?.cancel()
             socket = null
+            scheduleReconnect()
+        }
+
+        private fun scheduleReconnect() {
             if (!wanted) return
             reconnect?.cancel()
-            reconnect = scope.launch { delay(4_000); if (wanted && socket == null) connect() }
+            val n = failures.getAndIncrement().coerceAtMost(4)
+            val wait = (4_000L shl n).coerceAtMost(60_000L) // 4, 8, 16, 32, 60 s
+            reconnect = scope.launch {
+                delay(wait)
+                if (wanted && socket == null && connecting.compareAndSet(false, true)) {
+                    try { connect() } finally { connecting.set(false) }
+                }
+            }
         }
 
         private fun send(ws: WebSocket, topic: String, event: String, payload: JsonObject) {

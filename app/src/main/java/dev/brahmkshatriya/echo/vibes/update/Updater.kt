@@ -134,6 +134,10 @@ class Updater(private val context: Context, private val http: OkHttpClient) {
                         }
                     }
                 }
+                // a cut connection can end the stream early: a truncated APK only fails later, in
+                // the system installer, with an obscure "problem parsing the package"
+                if (total > 0 && tmp.length() != total) { tmp.delete(); error("Download incompleto, riprova") }
+                file.delete()
                 tmp.renameTo(file)
             }
             // old downloads

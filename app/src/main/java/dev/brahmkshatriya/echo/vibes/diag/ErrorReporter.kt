@@ -35,10 +35,11 @@ object ErrorReporter {
         // upload the crash of the previous run, if any
         scope.launch {
             runCatching {
-                if (crashFile.exists()) {
+                // only with a signed-in account (send() needs it): before, the report of a crash
+                // on the login screen was deleted without ever being sent
+                if (crashFile.exists() && VibesGraph.supa.session.value != null) {
                     val txt = crashFile.readText()
-                    crashFile.delete()
-                    send("crash", txt.lineSequence().drop(1).firstOrNull() ?: "crash", txt)
+                    if (send("crash", txt.lineSequence().drop(1).firstOrNull() ?: "crash", txt)) crashFile.delete()
                 }
             }
         }
@@ -56,9 +57,10 @@ object ErrorReporter {
         scope.launch { send(kind, message, error?.stackTraceToString() ?: "") }
     }
 
-    private suspend fun send(kind: String, message: String, detail: String) {
+    /** True when the report reached the server. */
+    private suspend fun send(kind: String, message: String, detail: String): Boolean =
         runCatching {
-            val uid = VibesGraph.supa.session.value?.userId ?: return
+            val uid = VibesGraph.supa.session.value?.userId ?: return false
             VibesGraph.supa.insert("vibes_error_logs", buildJsonObject {
                 put("user_id", uid)
                 put("app_version", BuildConfig.VERSION_NAME + " (" + BuildConfig.VERSION_CODE + ")")
@@ -68,6 +70,6 @@ object ErrorReporter {
                 put("detail", detail.take(12_000))
                 put("device", "${Build.MANUFACTURER} ${Build.MODEL} · Android ${Build.VERSION.RELEASE}")
             }, false)
-        }
-    }
+            true
+        }.getOrDefault(false)
 }
