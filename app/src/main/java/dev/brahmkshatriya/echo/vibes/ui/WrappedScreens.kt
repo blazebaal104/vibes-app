@@ -705,9 +705,10 @@ private fun ClockChapter(d: WrappedData, off: () -> Float, active: Boolean) {
                         drawLine(if (h == sel) White else if (h == peak) accent else White.copy(alpha = 0.45f),
                             c + dir * r0, c + dir * (r0 + len), if (h == sel) 9.dp.toPx() else 6.dp.toPx(), StrokeCap.Round)
                     }
-                    // hand
+                    // the hand: a short notch inside the ring, it never crosses the time in the middle
                     val ang = Math.toRadians(sel * 15.0 - 90.0 + 7.5)
-                    drawLine(White.copy(alpha = 0.8f), c, c + Offset(cos(ang).toFloat(), sin(ang).toFloat()) * (r0 * 0.8f), 3.dp.toPx(), StrokeCap.Round)
+                    val dir = Offset(cos(ang).toFloat(), sin(ang).toFloat())
+                    drawLine(White, c + dir * (r0 * 0.78f), c + dir * (r0 * 0.96f), 4.dp.toPx(), StrokeCap.Round)
                 }
                 Column(horizontalAlignment = Alignment.CenterHorizontally, modifier = Modifier.width(side * 0.42f)) {
                     Text("${sel.toString().padStart(2, '0')}:00", color = White, fontSize = 24.sp, fontWeight = FontWeight.Black)
@@ -893,7 +894,7 @@ private fun FestivalChapter(d: WrappedData, off: () -> Float) {
                     val ang = PI + i * PI / 17
                     drawLine(White.copy(alpha = 0.08f), c, c + Offset((cos(ang) * size.width).toFloat(), (sin(ang) * size.width).toFloat()), 18f)
                 }
-                drawCircle(Color(0xFFFFD43B).copy(alpha = 0.9f), size.width * 0.22f, c)
+                drawCircle(Color(0xFFFFD43B).copy(alpha = 0.35f), size.width * 0.2f, Offset(c.x, size.height * 1.02f))
             }
             Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 20.dp), horizontalAlignment = Alignment.CenterHorizontally) {
                 Text("VIBES FEST ${d.year}", color = Color(0xFFFFD43B), fontFamily = grotesk, fontSize = 30.sp, fontWeight = FontWeight.Black, letterSpacing = 2.sp)
@@ -960,12 +961,14 @@ private fun HeadlinerChapter(d: WrappedData, off: () -> Float, active: Boolean) 
 
 @Composable
 private fun EqualizerChapter(d: WrappedData, off: () -> Float, active: Boolean, music: WrappedMusic) {
-    // every month of the period, also the silent ones (a flat bar says something too)
+    // all the 12 months of the edition, also the silent ones (a flat bar says something too) and,
+    // in the admin preview, the ones still to come (dimmed)
+    val nowMonth = YearMonth.from(local(System.currentTimeMillis()))
     val months = remember(d) {
-        val start = YearMonth.from(local(d.from)); val end = YearMonth.from(local(minOf(d.to - 1, System.currentTimeMillis())))
+        val start = YearMonth.from(local(d.from))
         val byMonth = d.months.associateBy { it.month }
-        generateSequence(start) { it.plusMonths(1) }.takeWhile { !it.isAfter(end) }.take(13)
-            .map { m -> byMonth[m] ?: dev.brahmkshatriya.echo.vibes.music.MonthStat(m, 0, null) }.toList()
+        (0 until 12).map { i -> start.plusMonths(i.toLong()) }
+            .map { m -> byMonth[m] ?: dev.brahmkshatriya.echo.vibes.music.MonthStat(m, 0, null) }
     }
     val best = months.indices.maxByOrNull { months[it].ms } ?: 0
     var sel by remember { mutableIntStateOf(best) }
@@ -982,7 +985,7 @@ private fun EqualizerChapter(d: WrappedData, off: () -> Float, active: Boolean, 
             Column(Modifier.padding(start = 12.dp).widthIn(max = 260.dp)) {
                 Text(m.month.name() + " " + m.month.year, color = White, fontWeight = FontWeight.Black, fontSize = 18.sp)
                 Text(m.topSong?.let { "${it.title} · ${it.artist}" } ?: "Silenzio", color = Soft, fontSize = 13.sp, maxLines = 2, overflow = TextOverflow.Ellipsis)
-                Text("${(m.ms / 60_000).fmtN()} minuti", color = Soft, fontSize = 12.sp)
+                Text(if (m.month.isAfter(nowMonth)) "Ancora da suonare" else "${(m.ms / 60_000).fmtN()} minuti", color = Soft, fontSize = 12.sp)
             }
         }
         Row(Modifier.fillMaxWidth().height(220.dp).scrub(off, 0.15f).pointerInput(months.size) {
@@ -992,10 +995,15 @@ private fun EqualizerChapter(d: WrappedData, off: () -> Float, active: Boolean, 
             horizontalArrangement = Arrangement.spacedBy(5.dp), verticalAlignment = Alignment.Bottom) {
             months.forEachIndexed { i, ms ->
                 Column(Modifier.weight(1f).fillMaxHeight(), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.Bottom) {
+                    val future = ms.month.isAfter(nowMonth)
                     val f = (0.04f + 0.96f * ms.ms / maxMs) * grow.value
                     Box(Modifier.fillMaxWidth().fillMaxHeight(f.coerceIn(0.02f, 1f)).clip(RoundedCornerShape(topStart = 6.dp, topEnd = 6.dp))
-                        .background(if (i == sel) Brush.verticalGradient(listOf(White, accent)) else Brush.verticalGradient(listOf(White.copy(alpha = 0.55f), White.copy(alpha = 0.18f)))))
-                    Text(ms.month.month.getDisplayName(TextStyle.NARROW, Locale.ITALIAN), color = if (i == sel) White else Soft, fontSize = 11.sp,
+                        .background(when {
+                            i == sel -> Brush.verticalGradient(listOf(White, accent))
+                            future -> Brush.verticalGradient(listOf(White.copy(alpha = 0.12f), White.copy(alpha = 0.05f)))
+                            else -> Brush.verticalGradient(listOf(White.copy(alpha = 0.55f), White.copy(alpha = 0.18f)))
+                        }))
+                    Text(ms.month.month.getDisplayName(TextStyle.NARROW, Locale.ITALIAN), color = if (i == sel) White else if (future) White.copy(alpha = 0.3f) else Soft, fontSize = 11.sp,
                         fontWeight = FontWeight.Bold, modifier = Modifier.padding(top = 4.dp))
                 }
             }
