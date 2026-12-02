@@ -105,6 +105,13 @@ fun SettingsScreen() {
                     nav.open(Route.FeedbackAdmin)
                 }
             }
+            // admin: the next Vibes Wrapped as it is right now (listening so far), before everybody gets it
+            if (app.social.isAdmin) item {
+                val next = dev.brahmkshatriya.echo.vibes.music.WrappedSchedule.nextEdition()
+                SettingRow("Vibes Wrapped ${dev.brahmkshatriya.echo.vibes.music.WrappedSchedule.yearOf(next)} (anteprima admin)", wrappedCountdown(), "Apri") {
+                    WrappedState.open(dev.brahmkshatriya.echo.vibes.music.WrappedRequest(next, preview = true))
+                }
+            }
             item { SectionTitle("Tema") }
             item {
                 LazyRow(contentPadding = PaddingValues(horizontal = 16.dp), horizontalArrangement = Arrangement.spacedBy(12.dp)) {

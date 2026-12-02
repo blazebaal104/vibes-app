@@ -187,6 +187,7 @@ fun DesktopShell(pendingLink: MutableStateFlow<Uri?>) {
             nav.addToPlaylist?.let { AddToPlaylistSheet(it) { nav.addToPlaylist = null } }
             UpdateHost()
             DeezerAuthHost()
+            dev.brahmkshatriya.echo.vibes.ui.WrappedHost()
             Toast(nav.toast) { nav.toast = null }
             if (desk.miniPlayer) MiniPlayerWindow { desk.miniPlayer = false }
         }

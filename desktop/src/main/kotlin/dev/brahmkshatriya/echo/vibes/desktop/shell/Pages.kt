@@ -1,5 +1,6 @@
 package dev.brahmkshatriya.echo.vibes.desktop.shell
 
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.tween
@@ -217,6 +218,9 @@ fun DeskHome() {
                 fontWeight = FontWeight.Bold, modifier = Modifier.padding(start = 24.dp, top = 18.dp, bottom = 12.dp))
         }
         item { dev.brahmkshatriya.echo.vibes.ui.OfflineBanner() }
+        if (dev.brahmkshatriya.echo.vibes.music.WrappedSchedule.bannerLive()) item {
+            dev.brahmkshatriya.echo.vibes.ui.WrappedEntryCard(Modifier.padding(horizontal = 24.dp, vertical = 8.dp).widthIn(max = 720.dp))
+        }
         if (filter != 1) item { StoriesRow() }
         if (filter != 2) item {
             BoxWithConstraints(Modifier.fillMaxWidth().padding(horizontal = 24.dp)) {

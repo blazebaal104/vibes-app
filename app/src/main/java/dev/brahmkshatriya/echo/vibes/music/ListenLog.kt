@@ -226,7 +226,8 @@ class ListenLog(context: Context, private val deezer: DeezerPublic) {
         return img
     }
 
-    private suspend fun artistImage(name: String): String? {
+    /** Picture of an artist by name (cached; also used by Vibes Wrapped). */
+    suspend fun artistImage(name: String): String? {
         data.artistImages[name]?.let { return it.ifBlank { null } }
         val img = runCatching {
             deezer.searchArtists(name, 3).firstOrNull { it.name.equals(name, true) }?.picture
@@ -236,7 +237,8 @@ class ListenLog(context: Context, private val deezer: DeezerPublic) {
         return img
     }
 
-    private suspend fun genreOf(s: SongRef): String? {
+    /** Main genre of a song (cached; also used by Vibes Wrapped). */
+    suspend fun genreOf(s: SongRef): String? {
         val trackId = if (s.ext == MusicEngine.DEEZER && s.id.all(Char::isDigit)) s.id else null
         val cacheKey = "t:" + (trackId ?: (s.title + "|" + s.artist))
         data.genres[cacheKey]?.let { return it.ifBlank { null } }

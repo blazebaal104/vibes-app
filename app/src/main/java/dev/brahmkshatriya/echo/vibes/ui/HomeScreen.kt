@@ -114,6 +114,10 @@ fun HomeScreen() {
                     IconButton(onClick = { nav.open(Route.Settings) }) { Icon(Icons.Rounded.Settings, "Impostazioni") }
                 }
             }
+            // the weeks after the drop: Vibes Wrapped on top of Home
+            if (dev.brahmkshatriya.echo.vibes.music.WrappedSchedule.bannerLive()) item(key = "wrapped") {
+                WrappedEntryCard(Modifier.padding(horizontal = 16.dp, vertical = 8.dp))
+            }
             item(key = "offline") { OfflineBanner() }
             item(key = "stories") { StoriesRow() }
             item(key = "releases") { FollowedReleasesShelf() }

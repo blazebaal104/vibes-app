@@ -127,6 +127,8 @@ fun StatsScreen() {
                 } else if (w.plays == 0) EmptyState("🎧", "Ancora niente questa settimana", "Ascolta qualche brano: le statistiche si riempiono da sole.")
                 else WeekFull(w, 0)
             }
+            // every published Vibes Wrapped stays here (WrappedEntryCard shows nothing before the first drop)
+            item { WrappedEntryCard(Modifier.padding(horizontal = 16.dp, vertical = 8.dp)) }
             records?.takeIf { it.mostMinutes > 0 }?.let { r -> item { RecordsCard(r, Modifier.padding(16.dp)) } }
             val older = weeks.filter { it != VibesGraph.listens.thisWeek }
             if (older.isNotEmpty()) item { SectionTitle("Settimane precedenti") }

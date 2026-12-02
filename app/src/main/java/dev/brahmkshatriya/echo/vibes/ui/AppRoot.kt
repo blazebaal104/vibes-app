@@ -333,6 +333,8 @@ fun MainScaffold(pendingLink: MutableStateFlow<Uri?>) {
         nav.addToPlaylist?.let { AddToPlaylistSheet(it) { nav.addToPlaylist = null } }
         UpdateHost()
         DeezerAuthHost()
+        // Vibes Wrapped: full screen over everything (opened from Home, Stats or the admin settings)
+        WrappedHost()
         Toast(nav.toast) { nav.toast = null }
     }
     }
