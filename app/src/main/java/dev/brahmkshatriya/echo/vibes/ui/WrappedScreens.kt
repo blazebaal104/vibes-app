@@ -90,6 +90,7 @@ fun WrappedScreen(req: WrappedRequest, onClose: () -> Unit) {
     var filmReady by remember(req, attempt) { mutableStateOf(false) }
     val filmErrors = remember(req, attempt) { mutableListOf<String>() }
     var diag by remember(req) { mutableStateOf("") }
+    var live by remember(req, attempt) { mutableStateOf("") }   // admin preview: what the film reports, on screen
     LaunchedEffect(req, attempt) {
         failed = false
         runCatching {
@@ -117,8 +118,12 @@ fun WrappedScreen(req: WrappedRequest, onClose: () -> Unit) {
     fun action(name: String, arg: String) {
         when (name) {
             "close" -> onClose()
-            "ready" -> filmReady = true
-            "diag" -> if (filmErrors.size < 10) filmErrors += arg
+            "ready" -> { filmReady = true; live = (live + "\nready").trim(); dev.brahmkshatriya.echo.vibes.diag.ErrorReporter.report("wrapped", "diag: ready") }
+            "diag" -> {
+                if (filmErrors.size < 10) filmErrors += arg
+                live = (live + "\n" + arg).lines().takeLast(4).joinToString("\n").trim()
+                dev.brahmkshatriya.echo.vibes.diag.ErrorReporter.report("wrapped", "diag: " + arg.take(900))
+            }
             "error" -> {
                 if (filmErrors.size < 10) filmErrors += arg
                 dev.brahmkshatriya.echo.vibes.diag.ErrorReporter.report("wrapped", arg.take(900))
@@ -161,7 +166,12 @@ fun WrappedScreen(req: WrappedRequest, onClose: () -> Unit) {
                     color = Soft, fontSize = 15.sp, textAlign = TextAlign.Center, modifier = Modifier.padding(top = 10.dp))
                 BigButton("Chiudi", onClose, Modifier.padding(top = 24.dp).width(200.dp), container = White, content = Color.Black)
             }
-            p != null -> WrappedWebView(p, ::action)
+            p != null -> {
+                WrappedWebView(p, ::action)
+                if (req.preview && live.isNotBlank()) Text(live, color = Color(0xFF7CFFB2), fontSize = 10.sp, lineHeight = 12.sp,
+                    modifier = Modifier.align(Alignment.BottomStart).padding(start = 10.dp, end = 10.dp, bottom = 40.dp)
+                        .background(Color.Black.copy(alpha = 0.6f)).padding(6.dp))
+            }
             else -> Center {
                 BreathingMark(Modifier.size(120.dp))
                 Text("Sto sintonizzando il tuo anno…", color = Soft, fontSize = 15.sp, modifier = Modifier.padding(top = 28.dp))

@@ -754,6 +754,11 @@ function frameBody() {
   if (SC.length) { const s = SC[sceneAt(T)]; if (down && !down.mode && s.hold && now() - down.t > 0.12) s.hold(dt); const want = s.songNow ? s.songNow() : s.song; if (want) wantSong(want); }
   musicTick(dt); drawFilm(T, w, dt);
   if (SC.length && !READY_SENT) { READY_SENT = true; act('ready'); }
+  if (SC.length && !STILL && w - (frameBody.probe || 0) > 2 && (frameBody.n = (frameBody.n || 0) + 1) <= 5) {   // health check, the first 10 s
+    frameBody.probe = w; let px = '?';
+    try { const p = ctx.getImageData(cv.width >> 1, cv.height >> 1, 1, 1).data; px = `${p[0]},${p[1]},${p[2]},${p[3]}`; } catch (e) { px = 'err ' + e.message; }
+    act('diag', `t=${T.toFixed(1)} scena=${SC[sceneAt(T)].key} canvas=${cv.width}x${cv.height} css=${window.innerWidth}x${window.innerHeight} K=${K.toFixed(3)} dpr=${DPR} pixel=${px} vis=${document.visibilityState}`);
+  }
 }
 
 // ------------------------------------------------------------------------------------------------ boot
