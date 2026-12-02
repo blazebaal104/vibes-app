@@ -78,13 +78,27 @@ data class SongStat(
     val bestDay: LocalDate?, val bestDayPlays: Int,
 )
 
-data class ArtistStat(val name: String, val ms: Long, val plays: Int, val topSong: SongRef?, val picture: String? = null)
+data class ArtistStat(
+    val name: String, val ms: Long, val plays: Int, val topSong: SongRef?, val picture: String? = null,
+    /** Their three most played songs, best first. */
+    val songs: List<SongRef> = listOfNotNull(topSong),
+)
 
 data class MonthStat(val month: YearMonth, val ms: Long, val topSong: SongRef?)
 
 data class GenreStat(val name: String, val ms: Long, val song: SongRef?)
 
-data class PlaylistStat(val name: String, val cover: String?, val ms: Long, val plays: Int)
+data class PlaylistStat(
+    val name: String, val cover: String?, val ms: Long, val plays: Int,
+    /** Covers of the songs played from it (most played first) and its most played song. */
+    val covers: List<String> = emptyList(), val song: SongRef? = null,
+)
+
+/** The album of the year: its tracklist, with how long each track was played. */
+data class AlbumStat(val title: String, val artist: String, val cover: String?, val ms: Long, val song: SongRef?, val tracks: List<Pair<String, Long>>)
+
+/** A friend in the "circle": how close their year in music was to mine (0-100). */
+data class CircleStat(val profile: Profile, val pct: Int, val shared: List<String>)
 
 /** What only the server knows (it sees every listener): aggregates about me. */
 data class WrappedGlobal(
@@ -99,6 +113,7 @@ data class WrappedGlobal(
     val friendShared: List<String>,
     val friendSharedArtists: Int,
     val friendSharedSongs: Int,
+    val circle: List<CircleStat> = emptyList(),
 )
 
 data class WrappedData(
@@ -127,6 +142,9 @@ data class WrappedData(
     val genres: List<GenreStat>,
     val topPlaylist: PlaylistStat?,
     val global: WrappedGlobal?,
+    val album: AlbumStat? = null,
+    /** Every artist with their time, most listened first (the constellation). */
+    val allArtists: List<Pair<String, Long>> = emptyList(),
 ) {
     val isEmpty get() = plays == 0
 }
@@ -163,8 +181,10 @@ object WrappedBuilder {
         }
         val songByKey = bySong.mapValues { it.value.last().song }
         val topArtistsRaw = artistMs.entries.sortedByDescending { it.value }.take(12).map { (k, ms) ->
-            ArtistStat(display[k] ?: k, ms, artistPlays[k] ?: 0, artistSongs[k]?.maxByOrNull { it.value }?.key?.let { songByKey[it] })
+            val best = artistSongs[k].orEmpty().entries.sortedByDescending { it.value }.take(3).mapNotNull { songByKey[it.key] }
+            ArtistStat(display[k] ?: k, ms, artistPlays[k] ?: 0, best.firstOrNull(), songs = best)
         }
+        val allArtists = artistMs.entries.sortedByDescending { it.value }.take(60).map { (k, ms) -> (display[k] ?: k) to ms }
 
         val hours = LongArray(24)
         val hourSong = Array(24) { HashMap<String, Long>() }
@@ -184,7 +204,9 @@ object WrappedBuilder {
         days.forEach { d -> streak = if (prev?.plusDays(1) == d) streak + 1 else 1; longest = maxOf(longest, streak); prev = d }
 
         val playlist = all.filter { it.ctx != null }.groupBy { it.ctxId ?: it.ctx!! }.maxByOrNull { e -> e.value.sumOf { it.ms } }?.value?.let { ls ->
-            PlaylistStat(ls.first().ctx!!, ls.firstNotNullOfOrNull { it.ctxCover }, ls.sumOf { it.ms }, ls.size)
+            val bySongHere = ls.groupBy { it.song.key }.values.sortedByDescending { g -> g.sumOf { it.ms } }
+            PlaylistStat(ls.first().ctx!!, ls.firstNotNullOfOrNull { it.ctxCover }, ls.sumOf { it.ms }, ls.size,
+                covers = bySongHere.mapNotNull { it.last().song.cover }.distinct().take(10), song = bySongHere.firstOrNull()?.last()?.song)
         }
 
         val firstListen = all.firstOrNull()
@@ -198,6 +220,7 @@ object WrappedBuilder {
             }.awaitAll()
         }
         val global = runCatching { global(from, to, topArtists.take(5).map { it.name }) }.getOrNull()
+        val album = runCatching { albumOf(all) }.getOrNull()
 
         WrappedData(
             edition = req.edition, year = WrappedSchedule.yearOf(req.edition), preview = req.preview, from = from, to = to,
@@ -208,7 +231,35 @@ object WrappedBuilder {
             topSongs = songStats.take(30), topArtists = topArtists,
             hours = hours.toList(), hourSongs = hourSong.map { m -> m.maxByOrNull { it.value }?.key?.let { songByKey[it] } },
             busiestWeekday = weekday, months = months, genres = genres, topPlaylist = playlist, global = global,
+            album = album, allArtists = allArtists,
         )
+    }
+
+    private val brackets = Regex("""\s*[(\[].*?[)\]]""")
+    private val dashTail = Regex("""\s+-\s+.*$""")
+    private fun norm(t: String) = t.lowercase().replace(brackets, "").replace(dashTail, "").trim()
+
+    /** The album listened to the most (at least three of its songs), with Deezer's full tracklist. */
+    private suspend fun albumOf(all: List<Listen>): AlbumStat? {
+        val groups = all.filter { !it.song.album.isNullOrBlank() }
+            .groupBy { it.song.album!!.trim().lowercase() + "|" + (artistsOf(it.song).firstOrNull() ?: "").lowercase() }
+            .filter { (_, ls) -> ls.map { it.song.key }.distinct().size >= 3 }
+        val ls = groups.values.maxByOrNull { g -> g.sumOf { it.ms } } ?: return null
+        val title = ls.first().song.album!!.trim()
+        val artist = artistsOf(ls.first().song).firstOrNull() ?: ls.first().song.artist
+        val mine = HashMap<String, Long>()
+        ls.forEach { mine[norm(it.song.title)] = (mine[norm(it.song.title)] ?: 0L) + it.ms }
+        val best = ls.groupBy { it.song.key }.maxByOrNull { e -> e.value.sumOf { it.ms } }?.value?.last()?.song
+        val dz = VibesGraph.deezer
+        val brief = runCatching {
+            dz.searchAlbums("artist:\"$artist\" album:\"$title\"", 5).let { r -> r.firstOrNull { it.title.equals(title, true) } ?: r.firstOrNull() }
+                ?: dz.searchAlbums("$title $artist", 5).firstOrNull { it.title.equals(title, true) }
+        }.getOrNull()
+        val info = brief?.let { runCatching { dz.album(it.id) }.getOrNull() }
+        val tracks = info?.tracks?.map { it.title to (mine[norm(it.title)] ?: 0L) }?.takeIf { t -> t.count { it.second > 0 } >= 2 }
+            ?: mine.entries.sortedByDescending { it.value }.map { e -> (ls.firstOrNull { norm(it.song.title) == e.key }?.song?.title ?: e.key) to e.value }
+        return AlbumStat(info?.title ?: title, info?.artist?.ifBlank { null } ?: artist, info?.cover ?: brief?.cover ?: best?.cover,
+            ls.sumOf { it.ms }, best, tracks.take(16))
     }
 
     private suspend fun genresOf(songs: List<SongStat>): List<GenreStat> = coroutineScope {
@@ -237,6 +288,17 @@ object WrappedBuilder {
         val myNames = artists.associateBy { it.lowercase() }
         val shared = (f?.get("names") as? JsonArray).orEmpty().mapNotNull { it.jsonPrimitive.contentOrNull }
             .map { n -> myNames[n] ?: n.split(' ').joinToString(" ") { w -> w.replaceFirstChar { c -> c.uppercase() } } }
+        val circle = coroutineScope {
+            (res["circle"] as? JsonArray).orEmpty().mapNotNull { it as? JsonObject }.take(6).map { o ->
+                async {
+                    val id = o["id"]?.jsonPrimitive?.contentOrNull ?: return@async null
+                    val p = runCatching { VibesGraph.social.profile(id) }.getOrNull() ?: return@async null
+                    val names = (o["names"] as? JsonArray).orEmpty().mapNotNull { it.jsonPrimitive.contentOrNull }
+                        .map { n -> myNames[n] ?: n.split(' ').joinToString(" ") { w -> w.replaceFirstChar { c -> c.uppercase() } } }
+                    CircleStat(p, (o.i("pct") ?: 0).coerceIn(0, 100), names)
+                }
+            }.awaitAll().filterNotNull()
+        }
         return WrappedGlobal(
             listeners = res.i("listeners") ?: 0,
             totalMinutes = (res["total_minutes"] as? JsonPrimitive)?.doubleOrNull?.toLong() ?: 0L,
@@ -248,6 +310,7 @@ object WrappedBuilder {
             friendShared = shared,
             friendSharedArtists = f?.i("shared_artists") ?: 0,
             friendSharedSongs = f?.i("shared_songs") ?: 0,
+            circle = circle,
         )
     }
 }

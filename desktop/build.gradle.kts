@@ -62,6 +62,11 @@ val syncFonts by tasks.registering(Sync::class) {
     into(layout.buildDirectory.dir("sharedRes/fonts"))
     from("../app/src/main/res/font")
 }
+// Vibes Wrapped: the film page is shared with the phone (served to a browser window by the app)
+val syncWrapped by tasks.registering(Sync::class) {
+    into(layout.buildDirectory.dir("sharedWrapped/wrapped"))
+    from("../app/src/main/assets/wrapped") { exclude("demo.json") }
+}
 
 kotlin {
     jvmToolchain(21)
@@ -69,6 +74,7 @@ kotlin {
         kotlin.srcDir(syncShared)
         kotlin.srcDir(genBuildConfig.map { layout.buildDirectory.dir("generated/buildconfig").get() })
         resources.srcDir(syncFonts.map { layout.buildDirectory.dir("sharedRes").get() })
+        resources.srcDir(syncWrapped.map { layout.buildDirectory.dir("sharedWrapped").get() })
     }
     compilerOptions {
         freeCompilerArgs.addAll("-Xcontext-parameters", "-Xexpect-actual-classes", "-nowarn")

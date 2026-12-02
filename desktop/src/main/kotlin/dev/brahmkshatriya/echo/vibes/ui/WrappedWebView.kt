@@ -1,0 +1,108 @@
+package dev.brahmkshatriya.echo.vibes.ui
+
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.width
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import java.io.BufferedOutputStream
+import java.io.File
+import java.net.InetAddress
+import java.net.ServerSocket
+import java.net.Socket
+import java.net.URLDecoder
+import javax.swing.SwingUtilities
+import kotlin.concurrent.thread
+
+/**
+ * PC: the desktop app has no WebView, so the Wrapped film plays in its own browser window (Edge's
+ * app mode on Windows: no tabs, no address bar). A tiny server on 127.0.0.1 hands it the page, the
+ * user's data and takes back what the film asks for (share, save, open a chat…). It lives as long
+ * as the Wrapped is open in the app, and answers only this computer.
+ */
+private class WrappedServer(private val payload: String, private val onAct: (String, String) -> Unit) {
+    private val socket = ServerSocket(0, 16, InetAddress.getLoopbackAddress())
+    val url = "http://127.0.0.1:${socket.localPort}/wrapped/index.html?data=/data.json"
+    @Volatile private var open = true
+
+    init {
+        thread(name = "wrapped-server", isDaemon = true) {
+            while (open) {
+                val c = runCatching { socket.accept() }.getOrNull() ?: break
+                thread(isDaemon = true) { runCatching { c.use(::serve) } }
+            }
+        }
+    }
+
+    private fun serve(c: Socket) {
+        c.soTimeout = 15_000
+        val input = c.getInputStream().bufferedReader(Charsets.ISO_8859_1)
+        val line = input.readLine() ?: return
+        while (true) { val h = input.readLine() ?: break; if (h.isEmpty()) break }
+        val target = line.split(' ').getOrNull(1) ?: "/"
+        val path = target.substringBefore('?')
+        val query = target.substringAfter('?', "").split('&').filter { '=' in it }
+            .associate { URLDecoder.decode(it.substringBefore('='), "UTF-8") to URLDecoder.decode(it.substringAfter('='), "UTF-8") }
+        val out = BufferedOutputStream(c.getOutputStream())
+        fun reply(code: Int, type: String, body: ByteArray) {
+            out.write(("HTTP/1.1 $code OK\r\nContent-Type: $type\r\nContent-Length: ${body.size}\r\nCache-Control: no-store\r\nConnection: close\r\n\r\n").toByteArray())
+            out.write(body); out.flush()
+        }
+        when {
+            path == "/data.json" -> reply(200, "application/json; charset=utf-8", payload.toByteArray())
+            path == "/act" -> { val n = query["n"].orEmpty(); val a = query["a"].orEmpty(); SwingUtilities.invokeLater { onAct(n, a) }; reply(200, "text/plain", "ok".toByteArray()) }
+            path.startsWith("/wrapped/") && ".." !in path -> {
+                val bytes = javaClass.classLoader.getResourceAsStream(path.removePrefix("/"))?.use { it.readBytes() }
+                if (bytes == null) reply(404, "text/plain", "not found".toByteArray())
+                else reply(200, when (path.substringAfterLast('.')) {
+                    "html" -> "text/html; charset=utf-8"; "json" -> "application/json"; "ttf" -> "font/ttf"; "js" -> "text/javascript"; else -> "application/octet-stream"
+                }, bytes)
+            }
+            else -> reply(404, "text/plain", "not found".toByteArray())
+        }
+    }
+
+    fun close() { open = false; runCatching { socket.close() } }
+}
+
+/** Opens the film in a window of its own: Edge app mode where it exists, else the default browser. */
+private fun openWindow(url: String) {
+    val edge = listOf(System.getenv("ProgramFiles(x86)"), System.getenv("ProgramFiles"), System.getenv("LOCALAPPDATA"))
+        .filterNotNull().map { File(it, "Microsoft/Edge/Application/msedge.exe") }.firstOrNull { it.exists() }
+    val launched = edge != null && runCatching {
+        ProcessBuilder(edge.path, "--app=$url", "--window-size=500,920", "--autoplay-policy=no-user-gesture-required", "--no-first-run").start(); true
+    }.getOrDefault(false)
+    if (!launched) runCatching { java.awt.Desktop.getDesktop().browse(java.net.URI(url)) }
+}
+
+@Composable
+fun WrappedWebView(payload: String, onAction: (String, String) -> Unit) {
+    val act by rememberUpdatedState(onAction)
+    val server = remember(payload) { WrappedServer(payload) { n, a -> act(n, a) } }
+    DisposableEffect(server) {
+        openWindow(server.url)
+        onDispose { server.close() }
+    }
+    Column(Modifier.fillMaxSize().background(Color.Black).padding(40.dp), verticalArrangement = Arrangement.Center,
+        horizontalAlignment = Alignment.CenterHorizontally) {
+        Text("Il tuo Wrapped è in onda", color = Color.White, fontWeight = FontWeight.Black, fontSize = 30.sp)
+        Text("Si è aperto in una finestra tutta sua: alza il volume.", color = Color.White.copy(alpha = 0.72f), fontSize = 16.sp,
+            textAlign = TextAlign.Center, modifier = Modifier.padding(top = 10.dp))
+        BigButton("Riaprilo", { openWindow(server.url) }, Modifier.padding(top = 28.dp).width(220.dp), container = Color.White, content = Color.Black)
+        BigButton("Chiudi", { act("close", "") }, Modifier.padding(top = 10.dp).width(220.dp), container = Color.White.copy(alpha = 0.14f), content = Color.White)
+    }
+}
