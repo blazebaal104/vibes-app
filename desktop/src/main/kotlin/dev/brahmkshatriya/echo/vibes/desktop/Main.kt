@@ -79,6 +79,13 @@ private fun start(args: Array<String>) {
         if (songs.isNotEmpty()) runCatching { player.setQueue(songs.first().ext, songs.map { it.toTrack() }, 0, null); player.setPlaying(false) }
     }
 
+    // UI tests of Vibes Wrapped ([wrapped] in the commit): open it with a demo year once logged in
+    if (System.getenv("VIBES_WRAPPED_DEMO") == "1") CoroutineScope(SupervisorJob() + Dispatchers.Swing).launch {
+        kotlinx.coroutines.delay(50_000)
+        dev.brahmkshatriya.echo.vibes.ui.WrappedState.demo = { WrappedDemo.data() }
+        dev.brahmkshatriya.echo.vibes.ui.WrappedState.open(dev.brahmkshatriya.echo.vibes.music.WrappedRequest(1, preview = true))
+    }
+
     // like the phone's activity: each song that starts → recents, play counts, "now playing" for friends
     CoroutineScope(SupervisorJob() + Dispatchers.Swing).launch {
         player.playerState.current.filterNotNull().distinctUntilChangedBy { it.mediaItem.mediaId }.collect { cur ->

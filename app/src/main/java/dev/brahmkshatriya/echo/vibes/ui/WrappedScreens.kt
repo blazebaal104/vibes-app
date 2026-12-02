@@ -138,6 +138,8 @@ import kotlin.math.sin
 /** Opens / closes the Wrapped over everything (phone: AppRoot, PC: the shell). */
 object WrappedState {
     var request by mutableStateOf<WrappedRequest?>(null)
+    /** UI tests on PC (no listening history): a demo record instead of the account's data. */
+    var demo: (suspend () -> WrappedData)? = null
     fun open(r: WrappedRequest) { request = r }
     fun close() { request = null }
 }
@@ -236,7 +238,7 @@ fun WrappedScreen(req: WrappedRequest, onClose: () -> Unit) {
     var data by remember(req) { mutableStateOf<WrappedData?>(null) }
     var failed by remember(req) { mutableStateOf(false) }
     LaunchedEffect(req) {
-        runCatching { WrappedBuilder.build(req) }.onSuccess { data = it }.onFailure { failed = true }
+        runCatching { WrappedState.demo?.invoke() ?: WrappedBuilder.build(req) }.onSuccess { data = it }.onFailure { failed = true }
     }
     val clip = remember { ClipPlayer(context) }
     val music = remember { WrappedMusic(clip, scope) }

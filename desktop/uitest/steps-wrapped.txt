@@ -1,0 +1,13 @@
+sleep 30 login sleep 45 shot w00-loading sleep 25 shot w01-intro
+key space sleep 4 shot w02-dropped
+key Down sleep 4 shot w03
+key Down sleep 4 shot w04
+key Down sleep 4 shot w05
+key Down sleep 4 shot w06
+key Down sleep 4 shot w07
+key Down sleep 4 shot w08
+key Down sleep 4 shot w09
+key Down sleep 4 shot w10
+key Down sleep 4 shot w11
+key Down sleep 4 shot w12
+key Down sleep 4 shot w13
