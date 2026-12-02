@@ -25,7 +25,27 @@ object LobbySync {
     /** Upper bound of the error of [offset]. */
     fun offsetError(samples: List<Sample>): Long? = samples.filter { it.rtt in 0..3000 }.minOfOrNull { it.rtt }?.let { it / 2 }
 
-    data class Position(val index: Int, val posMs: Long, val ended: Boolean)
+    /** [holding]: past the song's known length, waiting for the king's player to move on. */
+    data class Position(val index: Int, val posMs: Long, val ended: Boolean, val holding: Boolean = false)
+
+    /**
+     * Like [expected], but the song changes when the KING's player really moves to the next one
+     * (it writes it to the server), not when the clock says the song "should" be over. Durations
+     * from the catalogue are often a few seconds off from the real audio: walking across them made
+     * phones jump to the next song too early, or reload the previous one right after it ended.
+     * Past the known length the group holds on that song for [graceMs]; only if the king never
+     * moves on (gone, offline) it falls back to walking across the durations.
+     */
+    fun follow(index: Int, anchorPos: Long, anchorServer: Long, playing: Boolean, serverNow: Long,
+               durations: List<Long?>, graceMs: Long = 12_000): Position {
+        if (durations.isEmpty()) return Position(0, 0, true)
+        val i = index.coerceIn(0, durations.size - 1)
+        val pos = anchorPos + if (playing) serverNow - anchorServer else 0
+        val d = durations[i]?.takeIf { it > 0 } ?: return Position(i, pos, false)
+        if (pos < d) return Position(i, pos, false)
+        if (pos < d + graceMs) return Position(i, pos, false, holding = true)
+        return expected(index, anchorPos, anchorServer + graceMs, playing, serverNow, durations)
+    }
 
     /**
      * Where playback must be at [serverNow]: song [index] was at [anchorPos] ms at server time

@@ -20,6 +20,7 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
@@ -216,9 +217,16 @@ class ListenLobbies(private val supa: Supa, private val context: Context) {
 
     // ------------------------------------------------------------------ host controls
 
-    private suspend fun writeState(s: LobbyState) {
-        val l = _lobby.value ?: return
-        val next = s.copy(seq = l.state.seq + 1)
+    private val writeLock = kotlinx.coroutines.sync.Mutex()
+
+    /**
+     * One write at a time, each with a NEW, ever-growing number: two actions at the same moment (the
+     * end of a song + a skip) used to get the same number, and phones that had seen the first ignored
+     * the second one ("strange skips", phones on different songs).
+     */
+    private suspend fun writeState(s: LobbyState) = writeLock.withLock {
+        val l = _lobby.value ?: return@withLock
+        val next = s.copy(seq = maxOf(l.state.seq + 1, System.currentTimeMillis()))
         _lobby.value = l.copy(state = next) // apply locally right away
         supa.update("vibes_listen_lobbies", "id=eq.${l.id}", buildJsonObject {
             put("state", json.encodeToJsonElement(next)); put("updated_at", java.time.Instant.now().toString())
@@ -237,7 +245,7 @@ class ListenLobbies(private val supa: Supa, private val context: Context) {
     private fun current(now: Long): LobbySync.Position? {
         val s = _lobby.value?.state ?: return null
         if (s.queue.isEmpty()) return null
-        return LobbySync.expected(s.index, s.anchorPos, s.anchorServer, s.playing, maxOf(now, s.anchorServer), s.queue.map { it.duration })
+        return LobbySync.follow(s.index, s.anchorPos, s.anchorServer, s.playing, maxOf(now, s.anchorServer), s.queue.map { it.duration })
     }
 
     /** The host's REAL player position (the host is the master clock, never the anchor maths). */
@@ -382,6 +390,11 @@ class ListenLobbies(private val supa: Supa, private val context: Context) {
             if (isOwn()) return
             val key = mediaItem?.let { runCatching { "${it.extensionId}:${it.track.id}" }.getOrNull() } ?: return
             when (reason) {
+                // the song ended and the KING's player went on to the next one: that is now the song
+                // of the group, written to the server at once (every phone follows the king's real
+                // player, not a guess based on the catalogue length of the song)
+                Player.MEDIA_ITEM_TRANSITION_REASON_AUTO ->
+                    if (isHost) scope.launch(start = kotlinx.coroutines.CoroutineStart.UNDISPATCHED) { hostAdvanced(key) }
                 // next/previous/tap on a song of the queue
                 Player.MEDIA_ITEM_TRANSITION_REASON_SEEK ->
                     if (isHost) scope.launch(start = kotlinx.coroutines.CoroutineStart.UNDISPATCHED) { jumpTo(key) }
@@ -443,6 +456,20 @@ class ListenLobbies(private val supa: Supa, private val context: Context) {
         play(songs.take(200), idx)
     }
 
+    /** The king's song ended and its player moved on to [key]: the group's song becomes that one. */
+    private suspend fun hostAdvanced(key: String) {
+        if (!isHost) return
+        val s = _lobby.value?.state ?: return
+        val now = serverNow() ?: return
+        // the next one in the queue (the same song may appear more than once)
+        val i = (s.index + 1 until s.queue.size).firstOrNull { s.queue[it].key == key }
+            ?: s.queue.indexOfFirst { it.key == key }.takeIf { it >= 0 } ?: return
+        if (i == s.index) return
+        loadedKey = key
+        val pos = (engine?.position() ?: 0L).coerceIn(0, 5000)
+        writeState(s.copy(index = i, anchorPos = pos, anchorServer = now, playing = true))
+    }
+
     /** Host skipped (next/previous) from outside the lobby: the whole group goes to that song. */
     private suspend fun jumpTo(key: String) {
         if (!isHost) return
@@ -481,6 +508,9 @@ class ListenLobbies(private val supa: Supa, private val context: Context) {
         val errs = ArrayDeque<Long>()
         while (true) {
             delay(50)
+            // one bad tick (player not ready, a network hiccup) must never kill the loop: it used to,
+            // and the phone silently stopped following the group ("not aligned", "crashed")
+            try {
             val e = engine ?: continue
             val l = _lobby.value ?: continue
             val s = l.state
@@ -490,9 +520,21 @@ class ListenLobbies(private val supa: Supa, private val context: Context) {
             attach()
             val host = l.host == uid
             val nowCal = now + if (host) 0 else calibrationMs
-            val p = LobbySync.expected(s.index, s.anchorPos, s.anchorServer, s.playing, maxOf(nowCal, s.anchorServer), s.queue.map { it.duration })
+            val p = LobbySync.follow(s.index, s.anchorPos, s.anchorServer, s.playing, maxOf(nowCal, s.anchorServer), s.queue.map { it.duration })
             if (p.ended) { if (browser.playWhenReady) { own(); e.player.setPlaying(false) }; _syncError.value = null; continue }
             val want = s.queue[p.index]
+            val next = s.queue.getOrNull(p.index + 1)
+            val curKey = currentKey(e)
+            // the end of a song: hold on (no reload, no correction) until the king's player moves on.
+            // If this phone already went to the next song by itself (its audio a bit shorter), that is
+            // fine too: it must NOT be dragged back to the song that just ended.
+            val dur = want.duration ?: 0L
+            val nearEnd = dur > 0 && p.posMs > dur - 15_000
+            if (p.holding || (nearEnd && next != null && curKey == next.key)) {
+                _syncError.value = null
+                if (s.playing && !browser.playWhenReady && curKey == next?.key) { own(); e.player.setPlaying(true) }
+                continue
+            }
 
             // the right song loaded (with the rest of the queue, so the next one preloads).
             // ONE load per song: a slow Deezer answer used to make this reload the queue every 2.5 s,
@@ -500,6 +542,17 @@ class ListenLobbies(private val supa: Supa, private val context: Context) {
             // played any more even after leaving). Now it waits for that load; it retries only if the
             // player gave up (idle) or after 15 s.
             if (!isOn(e, want)) {
+                // the song wanted is simply the next one already queued in the player (a skip, or the
+                // king moved on): go there instantly instead of reloading everything
+                val ni = browser.currentMediaItemIndex + 1
+                val nextKey = if (ni < browser.mediaItemCount) runCatching {
+                    browser.getMediaItemAt(ni).let { "${it.extensionId}:${it.track.id}" }
+                }.getOrNull() else null
+                if (nextKey == want.key) {
+                    own(); browser.seekToNextMediaItem()
+                    loadedKey = want.key; lastLoadAt = SystemClock.elapsedRealtime(); startedSeq = -1
+                    continue
+                }
                 val since = SystemClock.elapsedRealtime() - lastLoadAt
                 val stuck = browser.playbackState == Player.STATE_IDLE && since > 4000
                 if (loadedKey != want.key || since > 15_000 || stuck) {
@@ -592,6 +645,12 @@ class ListenLobbies(private val supa: Supa, private val context: Context) {
                 }
             }
             errs.clear()
+            } catch (c: kotlinx.coroutines.CancellationException) {
+                throw c
+            } catch (t: Throwable) {
+                android.util.Log.w("VibesLobby", "follow tick failed", t)
+                delay(250)
+            }
         }
     }
 }

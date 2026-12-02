@@ -71,7 +71,10 @@ class ListenSync(private val supa: Supa, private val log: ListenLog, private val
                 buildJsonObject {
                     put("user_id", me); put("at", l.at); put("song_key", l.song.key); put("ms", l.ms)
                     put("song", json.encodeToJsonElement(l.song.copy(data = null)))
-                    l.ctx?.let { put("ctx", it) }; l.ctxId?.let { put("ctx_id", it) }; l.ctxCover?.let { put("ctx_cover", it) }
+                    // ALWAYS the same keys in every row (null when missing): a batch where some rows had
+                    // "ctx" and others not was refused by the server ("all object keys must match"),
+                    // so listens with and without a playlist context never reached the account
+                    put("ctx", l.ctx); put("ctx_id", l.ctxId); put("ctx_cover", l.ctxCover)
                 }
             }))
         }

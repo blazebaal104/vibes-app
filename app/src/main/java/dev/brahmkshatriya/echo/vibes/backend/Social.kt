@@ -484,8 +484,9 @@ class Social(context: Context, val supa: Supa) {
         return supa.insert("vibes_uploads", kotlinx.serialization.json.JsonArray(list.map { u ->
             buildJsonObject {
                 put("user_id", id); put("title", u.title); put("artist", u.artist)
-                u.album?.let { put("album", it) }; u.albumId?.let { put("album_id", it) }
-                put("track_no", u.trackNo); u.cover?.let { put("cover", it) }; put("url", u.url)
+                // same keys in every row of the batch (the server refuses mixed ones)
+                put("album", u.album); put("album_id", u.albumId)
+                put("track_no", u.trackNo); put("cover", u.cover); put("url", u.url)
                 put("duration_ms", u.durationMs); put("genre", u.genre)
                 put("description", u.description); put("visibility", u.visibility); put("explicit", u.explicit)
                 put("tags", kotlinx.serialization.json.JsonArray(u.tags.map { kotlinx.serialization.json.JsonPrimitive(it) }))

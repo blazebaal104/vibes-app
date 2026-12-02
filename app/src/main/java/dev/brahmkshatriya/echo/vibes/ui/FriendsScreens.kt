@@ -800,25 +800,39 @@ fun ArtistPickerDialog(onDismiss: () -> Unit, onPick: (dev.brahmkshatriya.echo.v
 
 @Composable
 private fun ArtistSongDialog(a: dev.brahmkshatriya.echo.vibes.backend.FavArtist, onDismiss: () -> Unit, onPick: (SongRef) -> Unit) {
-    var songs by remember { mutableStateOf<List<SongRef>?>(null) }
-    LaunchedEffect(a.id) {
-        songs = runCatching { dev.brahmkshatriya.echo.vibes.VibesGraph.deezer.artistTop(a.id, 50).map { it.toSongRef() }.distinctBy { it.title.lowercase() } }
-            .getOrDefault(emptyList())
+    val deezer = dev.brahmkshatriya.echo.vibes.VibesGraph.deezer
+    var top by remember { mutableStateOf<List<dev.brahmkshatriya.echo.vibes.music.DeezerPublic.GameTrack>?>(null) }
+    var q by remember { mutableStateOf("") }
+    var found by remember { mutableStateOf<List<dev.brahmkshatriya.echo.vibes.music.DeezerPublic.GameTrack>>(emptyList()) }
+    LaunchedEffect(a.id) { top = runCatching { deezer.artistTop(a.id, 50) }.getOrDefault(emptyList()) }
+    // search ANY song of that artist (not only the 50 most played), typos forgiven
+    LaunchedEffect(q) {
+        if (q.isBlank()) { found = emptyList(); return@LaunchedEffect }
+        delay(300)
+        val remote = runCatching { deezer.search("${a.name} $q", 50) }.getOrDefault(emptyList()).filter { it.artistId == a.id }
+        found = (top.orEmpty() + remote).distinctBy { it.id }
+            .map { it to dev.brahmkshatriya.echo.vibes.games.Matching.score(q, it) }.filter { it.second > 0 }
+            .sortedByDescending { it.second }.map { it.first }
     }
     AlertDialog(
         onDismissRequest = onDismiss,
         title = { Text("Il tuo brano preferito di ${a.name}") },
         text = {
-            val list = songs
-            if (list == null) Box(Modifier.fillMaxWidth().height(120.dp), contentAlignment = Alignment.Center) { androidx.compose.material3.CircularProgressIndicator() }
-            else LazyColumn(Modifier.height(380.dp)) {
-                items(list, key = { it.key }) { s ->
-                    Row(Modifier.fillMaxWidth().clickable { onPick(s) }.padding(vertical = 6.dp), verticalAlignment = Alignment.CenterVertically) {
-                        Cover(s.cover, Modifier.size(46.dp))
-                        Spacer(Modifier.width(12.dp))
-                        Column {
-                            Text(s.title, style = MaterialTheme.typography.titleSmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                            Text(s.album ?: s.artist, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1)
+            Column {
+                VibesField(q, { q = it }, "Cerca un brano di ${a.name}")
+                Spacer(Modifier.height(8.dp))
+                val list = (if (q.isBlank()) top else found)?.map { it.toSongRef() }?.distinctBy { it.title.lowercase() }
+                if (list == null) Box(Modifier.fillMaxWidth().height(120.dp), contentAlignment = Alignment.Center) { androidx.compose.material3.CircularProgressIndicator() }
+                else if (list.isEmpty()) Text("Nessun brano trovato", color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(vertical = 12.dp))
+                else LazyColumn(Modifier.height(340.dp)) {
+                    items(list, key = { it.key }) { s ->
+                        Row(Modifier.fillMaxWidth().clickable { onPick(s) }.padding(vertical = 6.dp), verticalAlignment = Alignment.CenterVertically) {
+                            Cover(s.cover, Modifier.size(46.dp))
+                            Spacer(Modifier.width(12.dp))
+                            Column {
+                                Text(s.title, style = MaterialTheme.typography.titleSmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                Text(s.album ?: s.artist, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1)
+                            }
                         }
                     }
                 }

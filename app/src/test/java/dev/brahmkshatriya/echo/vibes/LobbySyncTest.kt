@@ -94,4 +94,17 @@ class LobbySyncTest {
         // CI runners are in the US, the server in Europe: only check that it is measurable at all
         assertTrue("clock error bound $bound ms", bound < 500)
     }
+
+    @Test
+    fun followHoldsAtTheEndInsteadOfJumpingAhead() {
+        val d = listOf<Long?>(180_000, 200_000)
+        // inside the song: normal
+        assertEquals(LobbySync.Position(0, 100_000, false), LobbySync.follow(0, 0, 0, true, 100_000, d))
+        // a few seconds past the catalogue length: still song 0, holding for the king
+        val h = LobbySync.follow(0, 0, 0, true, 185_000, d)
+        assertEquals(0, h.index); assertTrue(h.holding)
+        // the king never moved on: after the grace the group goes on by itself
+        val g = LobbySync.follow(0, 0, 0, true, 200_000, d, graceMs = 12_000)
+        assertEquals(1, g.index); assertTrue(!g.holding)
+    }
 }

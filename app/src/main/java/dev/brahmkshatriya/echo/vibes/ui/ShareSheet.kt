@@ -164,7 +164,8 @@ fun ShareSheet(item: ShareItem, onDismiss: () -> Unit) {
                                         val cid = collab.ensure(item.playlist)
                                         val snap = app.social.publishPlaylist(SharedPlaylist(name = item.playlist.name, tracks = item.playlist.songs))
                                         selected.forEach {
-                                            collab.invite(cid, it)
+                                            // the invite to edit it together must never block sending it
+                                            runCatching { collab.invite(cid, it) }
                                             app.social.sendPlaylist(it, snap, note, cid)
                                         }
                                     }
