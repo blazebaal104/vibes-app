@@ -86,13 +86,27 @@ fun WrappedScreen(req: WrappedRequest, onClose: () -> Unit) {
     var payload by remember(req) { mutableStateOf<String?>(null) }
     var failed by remember(req) { mutableStateOf(false) }
     var attempt by remember(req) { mutableStateOf(0) }
+    // the film says "ready" on its first drawn frame; if it never does, the user gets a way out and we get the reason
+    var filmReady by remember(req, attempt) { mutableStateOf(false) }
+    val filmErrors = remember(req, attempt) { mutableListOf<String>() }
     LaunchedEffect(req, attempt) {
         failed = false
         runCatching {
             val d = WrappedState.demo?.invoke() ?: WrappedBuilder.build(req)
             data = d
             if (!d.isEmpty) payload = WrappedWeb.payload(d)
-        }.onFailure { failed = true }
+        }.onFailure {
+            dev.brahmkshatriya.echo.vibes.diag.ErrorReporter.report("wrapped", "build: ${it.message}", it)
+            failed = true
+        }
+    }
+    LaunchedEffect(payload, attempt) {
+        if (payload == null) return@LaunchedEffect
+        kotlinx.coroutines.delay(12_000)
+        if (!filmReady) {
+            dev.brahmkshatriya.echo.vibes.diag.ErrorReporter.report("wrapped", "il film non parte: " + filmErrors.joinToString(" || ").ifBlank { "nessun errore dalla pagina" })
+            failed = true
+        }
     }
     // the film brings its own soundtrack
     DisposableEffect(Unit) { runCatching { app.engine.pause() }; onDispose { } }
@@ -101,6 +115,11 @@ fun WrappedScreen(req: WrappedRequest, onClose: () -> Unit) {
     fun action(name: String, arg: String) {
         when (name) {
             "close" -> onClose()
+            "ready" -> filmReady = true
+            "error" -> {
+                if (filmErrors.size < 10) filmErrors += arg
+                dev.brahmkshatriya.echo.vibes.diag.ErrorReporter.report("wrapped", arg.take(900))
+            }
             "share" -> runCatching { shareToApps(context, arg) }
             "save" -> data?.let { d ->
                 runCatching {
@@ -127,7 +146,7 @@ fun WrappedScreen(req: WrappedRequest, onClose: () -> Unit) {
                 Text("Il segnale si è perso", color = White, fontWeight = FontWeight.Black, fontSize = 26.sp, textAlign = TextAlign.Center)
                 Text("Non riesco a preparare il tuo Wrapped adesso. Controlla la connessione e riprova.", color = Soft, fontSize = 15.sp,
                     textAlign = TextAlign.Center, modifier = Modifier.padding(top = 10.dp))
-                BigButton("Riprova", { attempt++ }, Modifier.padding(top = 24.dp).width(200.dp), container = White, content = Color.Black)
+                BigButton("Riprova", { payload = null; data = null; attempt++ }, Modifier.padding(top = 24.dp).width(200.dp), container = White, content = Color.Black)
                 BigButton("Chiudi", onClose, Modifier.padding(top = 10.dp).width(200.dp), container = Color.White.copy(alpha = 0.14f), content = White)
             }
             d != null && d.isEmpty -> Center {

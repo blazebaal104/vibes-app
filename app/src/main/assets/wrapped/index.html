@@ -26,7 +26,7 @@ canvas { position: fixed; inset: 0; width: 100vw; height: 100vh; display: block;
  * Page contract (also for frame-by-frame checks): window.vibesStart(data), window.renderAt(t), window.TOTAL, window.ready.
  */
 const q = new URLSearchParams(location.search);
-const STILL = q.has('t');
+const STILL = q.has('t'); if (q.has('top')) window.SAFE_TOP = +q.get('top') || 0;   // status bar height, from the app
 const cv = document.getElementById('c'), ctx = cv.getContext('2d');
 const TAU = Math.PI * 2, P1 = '#862BE2', P2 = '#C2187A', P3 = '#F55C46';
 const clamp01 = v => v < 0 ? 0 : v > 1 ? 1 : v, lerp = (a, b, k) => a + (b - a) * k, prog = (t, a, b) => clamp01((t - a) / (b - a));
@@ -44,6 +44,7 @@ const DAYS = ['domenica', 'lunedì', 'martedì', 'mercoledì', 'giovedì', 'vene
 let DPR = 1, CW = 0, CH = 0, K = 1, H = 1170, OX = 0; const W = 540;
 function resize() {
   DPR = Math.min(window.devicePixelRatio || 1, STILL ? 2 : 2.5); CW = +(q.get('vw') || window.innerWidth); CH = +(q.get('vh') || window.innerHeight);   // vw/vh: frame checks at a phone size
+  if (!(CW > 0) || !(CH > 0)) { CW = screen.width || 400; CH = screen.height || 800; }   // a WebView not laid out yet reports 0×0
   cv.width = Math.round(CW * DPR); cv.height = Math.round(CH * DPR);
   const stageW = Math.min(CW, CH * 0.6); K = stageW / W; H = CH / K; OX = (CW - stageW) / 2;
 }
@@ -176,6 +177,14 @@ function waveBar(t, a = 1) {
 function clip(s, w) { s = s || ''; if (ctx.measureText(s).width <= w) return s; while (s.length && ctx.measureText(s + '…').width > w) s = s.slice(0, -1); return s + '…'; }
 
 // ------------------------------------------------------------------------------------------------ bridge
+const REPORTED = new Set();
+function report(where, e) {
+  const msg = `${where}: ${e && e.message || e}` + (e && e.stack ? ' | ' + String(e.stack).split('\n').slice(0, 3).join(' / ') : '');
+  if (REPORTED.has(msg) || REPORTED.size > 12) return; REPORTED.add(msg); try { console.error(msg); act('error', msg); } catch (x) {}
+}
+window.addEventListener('error', e => report('window', e.error || e.message));
+window.addEventListener('unhandledrejection', e => report('promise', e.reason));
+let READY_SENT = false;
 function act(name, arg = '') {
   try { if (window.VibesBridge) return window.VibesBridge.act(name, String(arg)); fetch(`/act?n=${encodeURIComponent(name)}&a=${encodeURIComponent(arg)}`).catch(() => {}); if (name === 'close' || name === 'chat' || name === 'friends') setTimeout(() => window.close(), 150); } catch (e) {}
 }
@@ -641,8 +650,9 @@ function build(d) {
     body(`Ci rivediamo il ${d.nextDrop}.`, H * 0.62, lt, 1.4, { size: 15 }); this.again = chip('Riascolta dall\'inizio', W / 2, H * 0.7, { alpha: outCubic(prog(lt, 2, 2.6)) }); this.close = chip('Chiudi', W / 2, H * 0.76, { alpha: outCubic(prog(lt, 2.2, 2.8)), fill: 'rgba(255,255,255,0.06)' });
   }, tap(x, y) { if (inside(this.again, x, y)) { T = 0; } else if (inside(this.close, x, y)) act('close'); }, get done() { return false; } });
 
-  let acc = 0; SC.forEach(s => { s.start = acc; acc += s.dur; }); TOTAL = acc; window.TOTAL = TOTAL; window.EVENTS = SC.map(s => ({ name: s.key, t: s.start }));
+  layoutScenes();
 }
+function layoutScenes() { let acc = 0; SC.forEach(s => { s.start = acc; acc += s.dur; }); TOTAL = acc; window.TOTAL = TOTAL; window.EVENTS = SC.map(s => ({ name: s.key, t: s.start })); }
 
 function shareText() {
   const d = D, a = d.topArtists && d.topArtists[0], s = d.topSongs && d.topSongs[0];
@@ -669,7 +679,7 @@ const TR = 1.1, SNAP = document.createElement('canvas'), MASK = document.createE
 function drawFilm(t, wall = now(), dt = 1 / 60) {
   ctx.setTransform(1, 0, 0, 1, 0, 0); ctx.fillStyle = '#000'; ctx.fillRect(0, 0, cv.width, cv.height); if (!SC.length) return;
   const i = sceneAt(t), s = SC[i], lt = t - s.start;
-  design(); ctx.save(); s.draw(lt, wall, dt); ctx.restore(); if (!s.raw) grainAndVignette(wall);
+  design(); ctx.save(); try { s.draw(lt, wall, dt); } catch (e) { report('scene ' + s.key, e); } ctx.restore(); if (!s.raw) grainAndVignette(wall);
   // the shape of the previous scene grows into this one: flooded with this scene's light, then the scene eases in
   if (i > 0 && lt < TR && SC[i - 1].out) {
     const p = SC[i - 1], e = inOut(lt / TR), [x, y, w, h, r] = p.out(), bx = -OX / K - 30, by = -30, bw = W + 2 * OX / K + 60, bh = H + 60;
@@ -730,6 +740,11 @@ document.addEventListener('visibilitychange', () => { if (document.hidden) windo
 function start() { if (started) return; started = true; A.forEach(a => { a.play().then(() => a.pause()).catch(() => {}); }); }
 
 function frame() {
+  requestAnimationFrame(frame);   // first: one bad frame must never stop the film
+  try { frameBody(); } catch (e) { report('frame', e); }
+}
+function frameBody() {
+  if (!q.has('vw') && window.innerWidth > 0 && (Math.abs(window.innerWidth - CW) > 1 || Math.abs(window.innerHeight - CH) > 1)) resize();   // missed resize events
   const w = now(), dt = Math.min(0.05, w - (last || w)); last = w;
   if (SC.length && started && !dragging && !videoOpen) {
     if (Math.abs(scrubV) > 0.05) { T = Math.max(0, Math.min(TOTAL - 0.01, T + scrubV * dt)); scrubV *= Math.pow(0.02, dt); }
@@ -737,17 +752,32 @@ function frame() {
       if (!hold) T = Math.min(TOTAL - 0.01, T + dt); else T = gateAt; }
   }
   if (SC.length) { const s = SC[sceneAt(T)]; if (down && !down.mode && s.hold && now() - down.t > 0.12) s.hold(dt); const want = s.songNow ? s.songNow() : s.song; if (want) wantSong(want); }
-  musicTick(dt); drawFilm(T, w, dt); requestAnimationFrame(frame);
+  musicTick(dt); drawFilm(T, w, dt);
+  if (SC.length && !READY_SENT) { READY_SENT = true; act('ready'); }
 }
 
 // ------------------------------------------------------------------------------------------------ boot
-window.vibesStart = data => { resize(); build(typeof data === 'string' ? JSON.parse(data) : data); T = 0; if (q.has('autostart')) start(); };
-window.renderAt = t => { if (!started) { started = true; MUSIC.song = SC[0] && SC[0].song; } const i = sceneAt(t), s = SC[i]; MUSIC.song = s.song || MUSIC.song; MUSIC.energy = 0.8; drawFilm(t, t, 1 / 25); };
-window.ready = document.fonts.ready.then(() => Promise.all(['400', '600', '700', '800'].map(w => document.fonts.load(`${w} 40px Brand`)))).then(async () => {
+window.vibesStart = data => {
   resize();
-  if (q.has('data')) { const r = await fetch(q.get('data')).then(r => r.json()).catch(() => null); if (r) window.vibesStart(r); }   // PC: served by the app
+  try { build(typeof data === 'string' ? JSON.parse(data) : data); } catch (e) { report('build', e); }
+  // whatever broke, the scenes built so far still play, and the film always ends on its end card
+  if (!SC.some(x => x.key === 'end')) SC.push({ key: 'end', dur: 6, pal: PAL.night, song: null, draw(lt, t) { lights(this.pal, t); particles(t, 18); mark(W / 2, H * 0.45, 150, { glow: 50, alpha: outCubic(prog(lt, 0, 0.8)) }); this.close = chip('Chiudi', W / 2, H * 0.66, { alpha: outCubic(prog(lt, 1, 1.6)) }); }, tap(x, y) { if (inside(this.close, x, y)) act('close'); }, get done() { return false; } });
+  layoutScenes(); T = 0; if (q.has('autostart')) start();
+};
+window.renderAt = t => { if (!started) { started = true; MUSIC.song = SC[0] && SC[0].song; } const i = sceneAt(t), s = SC[i]; MUSIC.song = s.song || MUSIC.song; MUSIC.energy = 0.8; drawFilm(t, t, 1 / 25); };
+// the film runs from the first instant, fonts or not (a font that fails to load must not stop it)
+if (!STILL) requestAnimationFrame(frame);
+const fontsReady = Promise.race([
+  document.fonts.ready.then(() => Promise.allSettled(['400', '600', '700', '800'].map(w => document.fonts.load(`${w} 40px Brand`)))),
+  new Promise(r => setTimeout(r, 2500)),
+]).catch(e => report('fonts', e));
+window.ready = fontsReady.then(async () => {
+  resize();
+  if (q.has('data')) {   // served by the app (phone: from memory, PC: local server)
+    const r = await fetch(q.get('data')).then(r => r.json()).catch(e => { report('data', e); return null; });
+    if (r) window.vibesStart(r);
+  }
   if (q.has('demo') || STILL) { const r = await fetch('demo.json').then(r => r.json()).catch(() => null); if (r) window.vibesStart(r); }
-  if (!STILL) requestAnimationFrame(frame);
   return true;
 });
 </script></body></html>

@@ -56,7 +56,6 @@ fun WrappedWebView(payload: String, onAction: (String, String) -> Unit) {
             settings.allowContentAccess = false
             isVerticalScrollBarEnabled = false; isHorizontalScrollBarEnabled = false
             overScrollMode = WebView.OVER_SCROLL_NEVER
-            webChromeClient = WebChromeClient()
             addJavascriptInterface(object {
                 @JavascriptInterface fun act(name: String, arg: String) { post { act(name, arg) } }
             }, "VibesBridge")
@@ -65,6 +64,7 @@ fun WrappedWebView(payload: String, onAction: (String, String) -> Unit) {
                     val url = request.url
                     if (url.host != "appassets.androidplatform.net") return null
                     val path = url.path.orEmpty().trimStart('/')
+                    if (path == "wrapped/data.json") return WebResourceResponse("application/json", "utf-8", payload.byteInputStream())
                     if (!path.startsWith("wrapped/") || ".." in path) return WebResourceResponse("text/plain", "utf-8", 404, "Not found", emptyMap(), null)
                     val mime = when (path.substringAfterLast('.')) {
                         "html" -> "text/html"; "js" -> "text/javascript"; "json" -> "application/json"; "css" -> "text/css"
@@ -76,13 +76,25 @@ fun WrappedWebView(payload: String, onAction: (String, String) -> Unit) {
                 override fun shouldOverrideUrlLoading(view: WebView, request: WebResourceRequest) =
                     request.url.host != "appassets.androidplatform.net"   // nothing navigates the film away
 
-                override fun onPageFinished(view: WebView, url: String) {
-                    view.evaluateJavascript(
-                        "window.SAFE_TOP=$safeTop;(function go(){if(window.vibesStart)window.vibesStart($payload);else setTimeout(go,40);})();", null
-                    )
+                override fun onReceivedError(view: WebView, request: WebResourceRequest, error: android.webkit.WebResourceError) {
+                    if (request.isForMainFrame) act("error", "load ${request.url}: ${error.errorCode} ${error.description}")
                 }
             }
-            loadUrl(ORIGIN + "wrapped/index.html")
+            webChromeClient = object : WebChromeClient() {
+                override fun onConsoleMessage(m: android.webkit.ConsoleMessage): Boolean {
+                    if (m.messageLevel() == android.webkit.ConsoleMessage.MessageLevel.ERROR)
+                        act("error", "console: ${m.message()} @${m.sourceId().substringAfterLast('/')}:${m.lineNumber()}")
+                    return true
+                }
+            }
+            // the data travels as a file of the page (no script injection); the page is loaded once the
+            // WebView has its real size, so the film never lays itself out on a 0×0 screen
+            val url = ORIGIN + "wrapped/index.html?data=data.json&top=$safeTop"
+            if (width > 0 && height > 0) loadUrl(url) else addOnLayoutChangeListener(object : android.view.View.OnLayoutChangeListener {
+                override fun onLayoutChange(v: android.view.View, l: Int, t: Int, r: Int, b: Int, oldL: Int, oldT: Int, oldR: Int, oldB: Int) {
+                    if (r - l > 0 && b - t > 0) { removeOnLayoutChangeListener(this); post { loadUrl(url) } }
+                }
+            })
         }
     }
     DisposableEffect(lifecycle) {
