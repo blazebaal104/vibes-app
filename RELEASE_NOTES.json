@@ -1,8 +1,12 @@
 {
-  "title": "Album nelle lobby + link di Vibes 🔗",
+  "title": "Più stabile e affidabile 🛠️",
   "notes": [
-    "Nelle lobby il re può far partire un album intero (i tuoi album salvati o qualsiasi album cercato)",
-    "I brani condivisi su WhatsApp ora aprono Vibes, non Deezer: pagina di Vibes con copertina, anteprima e \"Apri in Vibes\"",
-    "Anche playlist e inviti condivisi hanno un link che si apre con un tocco"
+    "Messaggi e notifiche: la connessione in tempo reale si riprende da sola dopo un calo di rete, e nessuna notifica va più persa",
+    "Libreria, cronologia e impostazioni non perdono più modifiche (like, playlist, ascolti) quando telefono e PC si sincronizzano insieme",
+    "Playlist condivise: le modifiche arrivano a tutti nell'ordine giusto",
+    "Lobby d'ascolto: i comandi non chiudono più l'app quando la rete salta",
+    "Sessione privata: non salva più i recenti e nasconde subito cosa stai ascoltando",
+    "Chat: il microfono si ferma se esci mentre registri, e i vocali danneggiati non fanno più crashare l'app",
+    "Storie ordinate dalla più recente, download offline e aggiornamenti più sicuri"
   ]
 }
