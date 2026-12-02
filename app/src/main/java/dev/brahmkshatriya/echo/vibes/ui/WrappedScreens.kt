@@ -89,6 +89,7 @@ fun WrappedScreen(req: WrappedRequest, onClose: () -> Unit) {
     // the film says "ready" on its first drawn frame; if it never does, the user gets a way out and we get the reason
     var filmReady by remember(req, attempt) { mutableStateOf(false) }
     val filmErrors = remember(req, attempt) { mutableListOf<String>() }
+    var diag by remember(req) { mutableStateOf("") }
     LaunchedEffect(req, attempt) {
         failed = false
         runCatching {
@@ -104,7 +105,8 @@ fun WrappedScreen(req: WrappedRequest, onClose: () -> Unit) {
         if (payload == null) return@LaunchedEffect
         kotlinx.coroutines.delay(12_000)
         if (!filmReady) {
-            dev.brahmkshatriya.echo.vibes.diag.ErrorReporter.report("wrapped", "il film non parte: " + filmErrors.joinToString(" || ").ifBlank { "nessun errore dalla pagina" })
+            diag = filmErrors.joinToString("\n").ifBlank { "la pagina non ha risposto" }
+            dev.brahmkshatriya.echo.vibes.diag.ErrorReporter.report("wrapped", "il film non parte: " + diag.replace("\n", " || "))
             failed = true
         }
     }
@@ -116,6 +118,7 @@ fun WrappedScreen(req: WrappedRequest, onClose: () -> Unit) {
         when (name) {
             "close" -> onClose()
             "ready" -> filmReady = true
+            "diag" -> if (filmErrors.size < 10) filmErrors += arg
             "error" -> {
                 if (filmErrors.size < 10) filmErrors += arg
                 dev.brahmkshatriya.echo.vibes.diag.ErrorReporter.report("wrapped", arg.take(900))
@@ -146,7 +149,9 @@ fun WrappedScreen(req: WrappedRequest, onClose: () -> Unit) {
                 Text("Il segnale si è perso", color = White, fontWeight = FontWeight.Black, fontSize = 26.sp, textAlign = TextAlign.Center)
                 Text("Non riesco a preparare il tuo Wrapped adesso. Controlla la connessione e riprova.", color = Soft, fontSize = 15.sp,
                     textAlign = TextAlign.Center, modifier = Modifier.padding(top = 10.dp))
-                BigButton("Riprova", { payload = null; data = null; attempt++ }, Modifier.padding(top = 24.dp).width(200.dp), container = White, content = Color.Black)
+                if (diag.isNotBlank()) Text(diag, color = Color.White.copy(alpha = 0.45f), fontSize = 11.sp, textAlign = TextAlign.Center,
+                    modifier = Modifier.padding(top = 14.dp))
+                BigButton("Riprova", { payload = null; data = null; diag = ""; attempt++ }, Modifier.padding(top = 24.dp).width(200.dp), container = White, content = Color.Black)
                 BigButton("Chiudi", onClose, Modifier.padding(top = 10.dp).width(200.dp), container = Color.White.copy(alpha = 0.14f), content = White)
             }
             d != null && d.isEmpty -> Center {

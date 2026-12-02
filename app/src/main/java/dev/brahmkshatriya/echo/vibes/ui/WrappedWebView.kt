@@ -45,6 +45,7 @@ fun WrappedWebView(payload: String, onAction: (String, String) -> Unit) {
         (c as? LifecycleOwner)?.lifecycle
     }
 
+    val served = remember { java.util.concurrent.atomic.AtomicInteger() }
     val web = remember {
         WebView(context).apply {
             setBackgroundColor(Color.BLACK)
@@ -62,6 +63,7 @@ fun WrappedWebView(payload: String, onAction: (String, String) -> Unit) {
             webViewClient = object : WebViewClient() {
                 override fun shouldInterceptRequest(view: WebView, request: WebResourceRequest): WebResourceResponse? {
                     val url = request.url
+                    served.incrementAndGet()
                     if (url.host != "appassets.androidplatform.net") return null
                     val path = url.path.orEmpty().trimStart('/')
                     if (path == "wrapped/data.json") return WebResourceResponse("application/json", "utf-8", payload.byteInputStream())
@@ -75,6 +77,11 @@ fun WrappedWebView(payload: String, onAction: (String, String) -> Unit) {
 
                 override fun shouldOverrideUrlLoading(view: WebView, request: WebResourceRequest) =
                     request.url.host != "appassets.androidplatform.net"   // nothing navigates the film away
+
+                override fun onPageFinished(view: WebView, url: String) {
+                    val wv = runCatching { WebView.getCurrentWebViewPackage()?.versionName }.getOrNull()
+                    act("diag", "pagina caricata · file serviti ${served.get()} · WebView $wv · ${view.width}×${view.height}")
+                }
 
                 override fun onReceivedError(view: WebView, request: WebResourceRequest, error: android.webkit.WebResourceError) {
                     if (request.isForMainFrame) act("error", "load ${request.url}: ${error.errorCode} ${error.description}")
