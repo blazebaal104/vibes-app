@@ -1,123 +1,171 @@
 package dev.brahmkshatriya.echo.vibes.ui
 
 import android.annotation.SuppressLint
+import android.content.Context
+import android.content.Intent
 import android.graphics.Color
+import android.os.Bundle
+import android.view.View
+import android.webkit.ConsoleMessage
 import android.webkit.JavascriptInterface
 import android.webkit.WebChromeClient
+import android.webkit.WebResourceError
 import android.webkit.WebResourceRequest
 import android.webkit.WebResourceResponse
 import android.webkit.WebSettings
 import android.webkit.WebView
 import android.webkit.WebViewClient
-import androidx.compose.foundation.layout.WindowInsets
+import androidx.activity.ComponentActivity
+import androidx.activity.enableEdgeToEdge
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.foundation.layout.statusBars
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.platform.LocalDensity
-import androidx.compose.ui.viewinterop.AndroidView
-import androidx.lifecycle.Lifecycle
-import androidx.lifecycle.LifecycleEventObserver
-import androidx.lifecycle.LifecycleOwner
+import androidx.core.view.ViewCompat
+import androidx.core.view.WindowInsetsCompat
+import java.util.concurrent.atomic.AtomicInteger
 
-/**
- * Phone: the Wrapped film in a WebView. The page is served from the app's assets under a real https
- * origin (appassets.androidplatform.net, never reaches the network) so the music video embeds
- * accept it; the page talks back through VibesBridge.act(name, arg).
+/*
+ * Phone: the Wrapped film plays in a WebView in a window of its own (WrappedActivity), not inside
+ * the Compose UI: there, on some phones, the page ran (its canvas was drawn) but nothing reached the
+ * screen. The page is served from the app's assets under a real https origin
+ * (appassets.androidplatform.net, never reaches the network) so the music video embeds accept it;
+ * the page talks back through VibesBridge.act(name, arg).
  */
 private const val ORIGIN = "https://appassets.androidplatform.net/"
 
-@SuppressLint("SetJavaScriptEnabled", "JavascriptInterface")
 @Composable
 fun WrappedWebView(payload: String, onAction: (String, String) -> Unit) {
     val context = LocalContext.current
     val act by rememberUpdatedState(onAction)
-    val density = LocalDensity.current
-    val safeTop = WindowInsets.statusBars.getTop(density) / density.density   // CSS px = dp in a WebView
-    val lifecycle = remember(context) {
-        var c: android.content.Context? = context
-        while (c != null && c !is LifecycleOwner) c = (c as? android.content.ContextWrapper)?.baseContext
-        (c as? LifecycleOwner)?.lifecycle
-    }
-
-    val served = remember { java.util.concurrent.atomic.AtomicInteger() }
-    val web = remember {
-        WebView(context).apply {
-            setBackgroundColor(Color.BLACK)
-            settings.javaScriptEnabled = true
-            settings.domStorageEnabled = true
-            settings.mediaPlaybackRequiresUserGesture = false
-            settings.mixedContentMode = WebSettings.MIXED_CONTENT_ALWAYS_ALLOW
-            settings.allowFileAccess = false
-            settings.allowContentAccess = false
-            isVerticalScrollBarEnabled = false; isHorizontalScrollBarEnabled = false
-            overScrollMode = WebView.OVER_SCROLL_NEVER
-            addJavascriptInterface(object {
-                @JavascriptInterface fun act(name: String, arg: String) { post { act(name, arg) } }
-            }, "VibesBridge")
-            webViewClient = object : WebViewClient() {
-                override fun shouldInterceptRequest(view: WebView, request: WebResourceRequest): WebResourceResponse? {
-                    val url = request.url
-                    served.incrementAndGet()
-                    if (url.host != "appassets.androidplatform.net") return null
-                    val path = url.path.orEmpty().trimStart('/')
-                    if (path == "wrapped/data.json") return WebResourceResponse("application/json", "utf-8", payload.byteInputStream())
-                    if (!path.startsWith("wrapped/") || ".." in path) return WebResourceResponse("text/plain", "utf-8", 404, "Not found", emptyMap(), null)
-                    val mime = when (path.substringAfterLast('.')) {
-                        "html" -> "text/html"; "js" -> "text/javascript"; "json" -> "application/json"; "css" -> "text/css"
-                        "ttf" -> "font/ttf"; "png" -> "image/png"; "jpg" -> "image/jpeg"; else -> "application/octet-stream"
-                    }
-                    return runCatching { WebResourceResponse(mime, "utf-8", context.assets.open(path)) }.getOrNull()
-                }
-
-                override fun shouldOverrideUrlLoading(view: WebView, request: WebResourceRequest) =
-                    request.url.host != "appassets.androidplatform.net"   // nothing navigates the film away
-
-                override fun onPageFinished(view: WebView, url: String) {
-                    val wv = runCatching { WebView.getCurrentWebViewPackage()?.versionName }.getOrNull()
-                    act("diag", "pagina caricata · file serviti ${served.get()} · WebView $wv · ${view.width}×${view.height}")
-                }
-
-                override fun onReceivedError(view: WebView, request: WebResourceRequest, error: android.webkit.WebResourceError) {
-                    if (request.isForMainFrame) act("error", "load ${request.url}: ${error.errorCode} ${error.description}")
-                }
-            }
-            webChromeClient = object : WebChromeClient() {
-                override fun onConsoleMessage(m: android.webkit.ConsoleMessage): Boolean {
-                    if (m.messageLevel() == android.webkit.ConsoleMessage.MessageLevel.ERROR)
-                        act("error", "console: ${m.message()} @${m.sourceId().substringAfterLast('/')}:${m.lineNumber()}")
-                    return true
-                }
-            }
-            // the data travels as a file of the page (no script injection); the page is loaded once the
-            // WebView has its real size, so the film never lays itself out on a 0×0 screen
-            val url = ORIGIN + "wrapped/index.html?data=data.json&top=$safeTop"
-            if (width > 0 && height > 0) loadUrl(url) else addOnLayoutChangeListener(object : android.view.View.OnLayoutChangeListener {
-                override fun onLayoutChange(v: android.view.View, l: Int, t: Int, r: Int, b: Int, oldL: Int, oldT: Int, oldR: Int, oldB: Int) {
-                    if (r - l > 0 && b - t > 0) { removeOnLayoutChangeListener(this); post { loadUrl(url) } }
-                }
-            })
-        }
-    }
-    DisposableEffect(lifecycle) {
-        // the soundtrack stops with the app in the background
-        val obs = LifecycleEventObserver { _, e ->
-            when (e) {
-                Lifecycle.Event.ON_PAUSE -> { web.onPause(); web.evaluateJavascript("window.vibesPause&&window.vibesPause()", null) }
-                Lifecycle.Event.ON_RESUME -> web.onResume()
-                else -> {}
-            }
-        }
-        lifecycle?.addObserver(obs)
+    DisposableEffect(payload) {
+        WrappedActivity.payload = payload
+        WrappedActivity.onAction = { n, a -> act(n, a) }
+        context.startActivity(Intent(context, WrappedActivity::class.java).apply {
+            if (context !is android.app.Activity) addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        })
         onDispose {
-            lifecycle?.removeObserver(obs)
-            web.stopLoading(); web.loadUrl("about:blank"); web.removeJavascriptInterface("VibesBridge"); web.destroy()
+            // the app closed the Wrapped (or it failed): its window goes too, without calling back
+            WrappedActivity.onAction = null
+            WrappedActivity.current?.finish()
         }
     }
-    AndroidView({ web }, Modifier.fillMaxSize())
+    Box(Modifier.fillMaxSize().background(androidx.compose.ui.graphics.Color.Black))
+}
+
+class WrappedActivity : ComponentActivity() {
+    companion object {
+        @Volatile var payload: String? = null
+        @Volatile var onAction: ((String, String) -> Unit)? = null
+        @Volatile var current: WrappedActivity? = null
+    }
+
+    private var web: WebView? = null
+
+    override fun onCreate(savedInstanceState: Bundle?) {
+        enableEdgeToEdge()
+        super.onCreate(savedInstanceState)
+        val p = payload
+        if (p == null) { finish(); return }   // process restarted: nothing to play
+        current = this
+        window.decorView.setBackgroundColor(Color.BLACK)
+        val w = filmView(this, p) { n, a -> handle(n, a) }
+        web = w
+        setContentView(w)
+    }
+
+    private fun handle(name: String, arg: String) {
+        when (name) {
+            "close" -> finish()
+            "share" -> runCatching {
+                startActivity(Intent.createChooser(Intent(Intent.ACTION_SEND).setType("text/plain").putExtra(Intent.EXTRA_TEXT, arg), "Condividi il tuo Wrapped"))
+            }
+            "chat", "friends" -> { onAction?.invoke(name, arg); finish() }
+            else -> onAction?.invoke(name, arg)
+        }
+    }
+
+    override fun onPause() {
+        super.onPause()
+        web?.run { evaluateJavascript("window.vibesPause&&window.vibesPause()", null); onPause() }
+    }
+
+    override fun onResume() { super.onResume(); web?.onResume() }
+
+    override fun onDestroy() {
+        web?.run { stopLoading(); loadUrl("about:blank"); removeJavascriptInterface("VibesBridge"); destroy() }
+        web = null
+        if (current === this) current = null
+        if (isFinishing) onAction?.invoke("closed", "")
+        super.onDestroy()
+    }
+}
+
+@SuppressLint("SetJavaScriptEnabled", "JavascriptInterface")
+private fun filmView(context: Context, payload: String, act: (String, String) -> Unit): WebView {
+    val served = AtomicInteger()
+    return WebView(context).apply {
+        setBackgroundColor(Color.BLACK)
+        settings.javaScriptEnabled = true
+        settings.domStorageEnabled = true
+        settings.mediaPlaybackRequiresUserGesture = false
+        settings.mixedContentMode = WebSettings.MIXED_CONTENT_ALWAYS_ALLOW
+        settings.allowFileAccess = false
+        settings.allowContentAccess = false
+        isVerticalScrollBarEnabled = false; isHorizontalScrollBarEnabled = false
+        overScrollMode = WebView.OVER_SCROLL_NEVER
+        addJavascriptInterface(object {
+            @JavascriptInterface fun act(name: String, arg: String) { post { act(name, arg) } }
+        }, "VibesBridge")
+        webViewClient = object : WebViewClient() {
+            override fun shouldInterceptRequest(view: WebView, request: WebResourceRequest): WebResourceResponse? {
+                val url = request.url
+                if (url.host != "appassets.androidplatform.net") return null
+                served.incrementAndGet()
+                val path = url.path.orEmpty().trimStart('/')
+                if (path == "wrapped/data.json") return WebResourceResponse("application/json", "utf-8", payload.byteInputStream())
+                if (!path.startsWith("wrapped/") || ".." in path) return WebResourceResponse("text/plain", "utf-8", 404, "Not found", emptyMap(), null)
+                val mime = when (path.substringAfterLast('.')) {
+                    "html" -> "text/html"; "js" -> "text/javascript"; "json" -> "application/json"; "css" -> "text/css"
+                    "ttf" -> "font/ttf"; "png" -> "image/png"; "jpg" -> "image/jpeg"; else -> "application/octet-stream"
+                }
+                return runCatching { WebResourceResponse(mime, "utf-8", context.assets.open(path)) }.getOrNull()
+            }
+
+            override fun shouldOverrideUrlLoading(view: WebView, request: WebResourceRequest) =
+                request.url.host != "appassets.androidplatform.net"   // nothing navigates the film away
+
+            override fun onPageFinished(view: WebView, url: String) {
+                if (url.startsWith("about:")) return
+                val wv = runCatching { WebView.getCurrentWebViewPackage()?.versionName }.getOrNull()
+                act("diag", "pagina caricata · file serviti ${served.get()} · WebView $wv · ${view.width}×${view.height}")
+            }
+
+            override fun onReceivedError(view: WebView, request: WebResourceRequest, error: WebResourceError) {
+                if (request.isForMainFrame) act("error", "load ${request.url}: ${error.errorCode} ${error.description}")
+            }
+        }
+        webChromeClient = object : WebChromeClient() {
+            override fun onConsoleMessage(m: ConsoleMessage): Boolean {
+                if (m.messageLevel() == ConsoleMessage.MessageLevel.ERROR)
+                    act("error", "console: ${m.message()} @${m.sourceId().substringAfterLast('/')}:${m.lineNumber()}")
+                return true
+            }
+        }
+        // loaded once the window has its real size (and the status bar height is known)
+        addOnLayoutChangeListener(object : View.OnLayoutChangeListener {
+            override fun onLayoutChange(v: View, l: Int, t: Int, r: Int, b: Int, oldL: Int, oldT: Int, oldR: Int, oldB: Int) {
+                if (r - l <= 0 || b - t <= 0) return
+                removeOnLayoutChangeListener(this)
+                val top = ViewCompat.getRootWindowInsets(v)?.getInsets(WindowInsetsCompat.Type.statusBars())?.top ?: 0
+                val safeTop = top / resources.displayMetrics.density
+                post { loadUrl(ORIGIN + "wrapped/index.html?data=data.json&top=$safeTop") }
+            }
+        })
+    }
 }

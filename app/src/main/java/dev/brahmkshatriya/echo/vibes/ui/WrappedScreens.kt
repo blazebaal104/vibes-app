@@ -117,12 +117,12 @@ fun WrappedScreen(req: WrappedRequest, onClose: () -> Unit) {
 
     fun action(name: String, arg: String) {
         when (name) {
-            "close" -> onClose()
-            "ready" -> { filmReady = true; live = (live + "\nready").trim(); dev.brahmkshatriya.echo.vibes.diag.ErrorReporter.report("wrapped", "diag: ready") }
+            "close", "closed" -> onClose()
+            "ready" -> { filmReady = true; live = (live + "\nready").trim() }
             "diag" -> {
                 if (filmErrors.size < 10) filmErrors += arg
                 live = (live + "\n" + arg).lines().takeLast(4).joinToString("\n").trim()
-                dev.brahmkshatriya.echo.vibes.diag.ErrorReporter.report("wrapped", "diag: " + arg.take(900))
+                if (req.preview) dev.brahmkshatriya.echo.vibes.diag.ErrorReporter.report("wrapped", "diag: " + arg.take(900))
             }
             "error" -> {
                 if (filmErrors.size < 10) filmErrors += arg

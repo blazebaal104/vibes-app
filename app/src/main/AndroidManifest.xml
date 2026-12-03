@@ -150,6 +150,14 @@
                 android:resource="@xml/widget_horizontal" />
         </receiver>
 
+        <!-- Vibes Wrapped: the film plays in a window of its own (a WebView outside Compose) -->
+        <activity
+            android:name=".vibes.ui.WrappedActivity"
+            android:exported="false"
+            android:theme="@style/Default"
+            android:screenOrientation="portrait"
+            android:configChanges="orientation|screenSize|screenLayout|smallestScreenSize|keyboardHidden|keyboard|uiMode|density" />
+
         <!-- Vibes: the app's launcher and only UI (Compose). Gladix's MainActivity stays only as engine plumbing. -->
         <activity
             android:name=".vibes.VibesActivity"
