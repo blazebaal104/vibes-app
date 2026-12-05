@@ -1,11 +1,8 @@
 {
-  "title": "Lobby rinforzate 🎧",
+  "title": "Testi tornati 🎤",
   "notes": [
-    "Lobby: il brano cambia quando il re passa davvero al successivo, non più quando l'orologio pensa che sia finito: niente più brano precedente che torna indietro",
-    "Lobby: skip istantanei (il brano successivo è già pronto) e niente più comandi persi quando due azioni arrivano insieme",
-    "Lobby: il riallineamento non si ferma più se c'è un errore: resti sempre in sync",
-    "Il tempo di ascolto torna a salire sul tuo account (alcuni ascolti venivano rifiutati dal server)",
-    "Condividere una playlist con chi segui funziona di nuovo",
-    "Brano preferito del profilo: ora puoi cercare qualsiasi brano dell'artista"
+    "I testi delle canzoni tornano a comparire: se il servizio di Deezer non risponde, Vibes li prende da una seconda fonte (LRCLIB)",
+    "Più brani hanno il testo sincronizzato, anche quelli che prima non lo avevano",
+    "Il testo di un brano già aperto ricompare all'istante"
   ]
 }

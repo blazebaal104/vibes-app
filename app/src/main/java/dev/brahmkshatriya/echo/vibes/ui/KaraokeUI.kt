@@ -70,6 +70,7 @@ import dev.brahmkshatriya.echo.playback.MediaItemUtils.extensionId
 import dev.brahmkshatriya.echo.playback.MediaItemUtils.track
 import androidx.compose.runtime.collectAsState
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.async
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import dev.brahmkshatriya.echo.vibes.VibesGraph
 import dev.brahmkshatriya.echo.vibes.backend.SongRef
@@ -80,25 +81,112 @@ import kotlinx.coroutines.withTimeout
 /** One line of the karaoke view: text shown on screen and its time window. */
 data class KaraokeLine(val text: String, val start: Long, val end: Long)
 
-/** Synced lyrics for the song, from the Deezer extension (null = none, empty list = only unsynced). */
+/** Lyrics already found this session (opening the player again is instant). */
+private val lyricsCache = java.util.concurrent.ConcurrentHashMap<String, List<KaraokeLine>>()
+
+/**
+ * Synced lyrics for the song (null = none found, empty list = only unsynced).
+ *
+ * Two sources asked at the same time: Deezer (through the extension) and LRCLIB, a free public
+ * database of synced lyrics. Deezer's lyrics service stopped answering in early December and every
+ * song showed "testo non disponibile": with a second source the lyrics no longer depend on one
+ * service. Deezer's synced lyrics win when both have them.
+ */
 suspend fun loadKaraokeLines(app: AppState, song: SongRef): List<KaraokeLine>? = withContext(Dispatchers.IO) {
-    runCatching {
-        withTimeout(15_000) {
-            val ext = app.engine.extension()
-            val track = song.toTrack()
-            val found = ext.getAs<LyricsClient, List<Lyrics>> { searchTrackLyrics(ext.id, track).loadAll() }.getOrThrow()
-            val first = found.firstOrNull() ?: return@withTimeout null
-            val full = if (first.lyrics == null) ext.getAs<LyricsClient, Lyrics> { loadLyrics(first) }.getOrThrow() else first
-            when (val l = full.lyrics) {
-                is Lyrics.Timed -> l.list.filter { it.text.isNotBlank() }.map { KaraokeLine(it.text.trim(), it.startTime, it.endTime) }
-                is Lyrics.WordByWord -> l.list.mapNotNull { words ->
-                    if (words.isEmpty()) null
-                    else KaraokeLine(words.joinToString("") { it.text }.trim(), words.first().startTime, words.last().endTime)
-                }.filter { it.text.isNotBlank() }
-                else -> emptyList()
-            }
-        }
+    lyricsCache[song.key]?.let { return@withContext it }
+    val result = kotlinx.coroutines.coroutineScope {
+        val deezer = async { runCatching { withTimeout(9_000) { deezerLyrics(app, song) } }.getOrNull() }
+        val lrclib = async { runCatching { withTimeout(9_000) { LrcLib.find(song) } }.getOrNull() }
+        val d = deezer.await()
+        if (!d.isNullOrEmpty()) { lrclib.cancel(); return@coroutineScope d }
+        lrclib.await()?.takeIf { it.isNotEmpty() } ?: d
+    }
+    if (!result.isNullOrEmpty()) lyricsCache[song.key] = result
+    result
+}
+
+private suspend fun deezerLyrics(app: AppState, song: SongRef): List<KaraokeLine>? {
+    val ext = app.engine.extension()
+    val track = song.toTrack()
+    val found = ext.getAs<LyricsClient, List<Lyrics>> { searchTrackLyrics(ext.id, track).loadAll() }.getOrThrow()
+    val first = found.firstOrNull() ?: return null
+    val full = if (first.lyrics == null) ext.getAs<LyricsClient, Lyrics> { loadLyrics(first) }.getOrThrow() else first
+    return when (val l = full.lyrics) {
+        is Lyrics.Timed -> l.list.filter { it.text.isNotBlank() }.map { KaraokeLine(it.text.trim(), it.startTime, it.endTime) }
+        is Lyrics.WordByWord -> l.list.mapNotNull { words ->
+            if (words.isEmpty()) null
+            else KaraokeLine(words.joinToString("") { it.text }.trim(), words.first().startTime, words.last().endTime)
+        }.filter { it.text.isNotBlank() }
+        else -> emptyList()
+    }
+}
+
+/** LRCLIB (lrclib.net): free, keyless database of synced (LRC) lyrics. */
+object LrcLib {
+    private const val UA = "Vibes (https://github.com/blazebaal104/vibes-app)"
+
+    private fun get(url: String): String? = runCatching {
+        val c = java.net.URL(url).openConnection() as java.net.HttpURLConnection
+        c.connectTimeout = 6_000; c.readTimeout = 8_000
+        c.setRequestProperty("User-Agent", UA)
+        try { if (c.responseCode == 200) c.inputStream.bufferedReader().readText() else null } finally { c.disconnect() }
     }.getOrNull()
+
+    private fun enc(v: String) = java.net.URLEncoder.encode(v, "UTF-8")
+
+    /** "Song (feat. X) - Remastered 2011" → "Song": the extra bits make exact searches miss. */
+    private fun clean(t: String) = t.replace(Regex("""\s*[(\[].*?(feat|ft\.|with|remaster|version|live|edit|explicit).*?[)\]]""", RegexOption.IGNORE_CASE), "")
+        .replace(Regex("""\s+-\s+.*(remaster|version|live|edit).*$""", RegexOption.IGNORE_CASE), "").trim()
+
+    fun find(song: SongRef): List<KaraokeLine>? {
+        val artist = song.artist.split(", ").firstOrNull().orEmpty()
+        val title = clean(song.title)
+        val secs = song.duration?.takeIf { it > 0 }?.div(1000)
+        // 1) exact match (with the duration it picks the right version)
+        val exact = get("https://lrclib.net/api/get?track_name=${enc(title)}&artist_name=${enc(artist)}" +
+            (song.album?.let { "&album_name=${enc(it)}" } ?: "") + (secs?.let { "&duration=$it" } ?: ""))
+            ?.let { runCatching { kotlinx.serialization.json.Json.parseToJsonElement(it) as? kotlinx.serialization.json.JsonObject }.getOrNull() }
+        parse(exact)?.let { return it }
+        // 2) search, closest duration first, synced ones preferred
+        val arr = get("https://lrclib.net/api/search?track_name=${enc(title)}&artist_name=${enc(artist)}")
+            ?.let { runCatching { kotlinx.serialization.json.Json.parseToJsonElement(it) as? kotlinx.serialization.json.JsonArray }.getOrNull() }
+            ?: return null
+        val objs = arr.mapNotNull { it as? kotlinx.serialization.json.JsonObject }
+        fun dur(o: kotlinx.serialization.json.JsonObject) =
+            (o["duration"] as? kotlinx.serialization.json.JsonPrimitive)?.content?.toDoubleOrNull()?.toLong()
+        val sorted = objs.sortedWith(compareBy(
+            { if (str(it, "syncedLyrics").isNullOrBlank()) 1 else 0 },
+            { secs?.let { s -> dur(it)?.let { d -> kotlin.math.abs(d - s) } } ?: 0L },
+        )).filter { o -> secs == null || dur(o) == null || kotlin.math.abs(dur(o)!! - secs) <= 6 }
+        for (o in sorted) parse(o)?.let { return it }
+        return null
+    }
+
+    private fun str(o: kotlinx.serialization.json.JsonObject?, k: String) =
+        (o?.get(k) as? kotlinx.serialization.json.JsonPrimitive)?.takeIf { it.isString }?.content
+
+    /** Synced → timed lines. Only plain text → empty list (the screen says "not synced"). */
+    private fun parse(o: kotlinx.serialization.json.JsonObject?): List<KaraokeLine>? {
+        o ?: return null
+        val synced = str(o, "syncedLyrics")
+        if (!synced.isNullOrBlank()) {
+            val re = Regex("""\[(\d+):(\d+)(?:[.:](\d+))?]""")
+            val raw = synced.lines().flatMap { line ->
+                val stamps = re.findAll(line).toList()
+                val text = line.replace(re, "").trim()
+                stamps.map { m ->
+                    val frac = m.groupValues[3]
+                    val ms = when (frac.length) { 0 -> 0L; 1 -> frac.toLong() * 100; 2 -> frac.toLong() * 10; else -> frac.take(3).toLong() }
+                    (m.groupValues[1].toLong() * 60_000 + m.groupValues[2].toLong() * 1000 + ms) to text
+                }
+            }.sortedBy { it.first }
+            val lines = raw.mapIndexed { i, (start, text) ->
+                KaraokeLine(text, start, raw.getOrNull(i + 1)?.first ?: (start + 5_000))
+            }.filter { it.text.isNotBlank() }
+            if (lines.isNotEmpty()) return lines
+        }
+        return if (!str(o, "plainLyrics").isNullOrBlank()) emptyList() else null
+    }
 }
 
 /**
