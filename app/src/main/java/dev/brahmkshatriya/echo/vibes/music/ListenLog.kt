@@ -237,6 +237,36 @@ class ListenLog(context: Context, private val deezer: DeezerPublic) {
         return img
     }
 
+    /**
+     * Sub-genres inside one of the week's genres (e.g. Rap/Hip Hop → trap, drill, jazz rap…).
+     * Deezer only knows ~25 broad genres, so the finer style comes from the tags the MusicBrainz
+     * community gives to the ARTISTS you listened to in that genre, weighted by your minutes.
+     * Empty when the week is not on this device (a friend's stats) or nothing is tagged.
+     */
+    suspend fun subgenres(weekStart: String, genre: String): List<RankedName> {
+        val week = runCatching { LocalDate.parse(weekStart) }.getOrNull() ?: return emptyList()
+        val from = week.atStartOfDay(zone).toInstant().toEpochMilli()
+        val to = week.plusWeeks(1).atStartOfDay(zone).toInstant().toEpochMilli()
+        val list = data.listens.filter { it.at in from until to }
+        val artistMs = mutableMapOf<String, Long>()
+        list.groupBy { it.song.key }.entries.sortedByDescending { e -> e.value.sumOf { it.ms } }.take(40).forEach { (_, ls) ->
+            val song = ls.first().song
+            if (genreOf(song) != genre) return@forEach
+            val artist = (ArtistIds.cached(song)?.firstOrNull()?.name ?: artistsOf(song).firstOrNull()) ?: return@forEach
+            artistMs[artist] = (artistMs[artist] ?: 0) + ls.sumOf { it.ms }
+        }
+        val tagMs = mutableMapOf<String, Long>()
+        val g = genre.lowercase()
+        for ((artist, ms) in artistMs.entries.sortedByDescending { it.value }.take(8)) {
+            val tags = MusicBrainzTags.of(artist)
+                .filter { t -> t !in MusicBrainzTags.GENERIC && !g.contains(t) && t.length > 2 }
+                .take(3)
+            tags.forEachIndexed { i, t -> tagMs[t] = (tagMs[t] ?: 0) + ms / (i + 1) }
+        }
+        return tagMs.entries.sortedByDescending { it.value }.take(6)
+            .map { RankedName(it.key.replaceFirstChar { c -> c.uppercase() }, (it.value / 60_000).toInt()) }
+    }
+
     /** Main genre of a song (cached; also used by Vibes Wrapped). */
     suspend fun genreOf(s: SongRef): String? {
         val trackId = if (s.ext == MusicEngine.DEEZER && s.id.all(Char::isDigit)) s.id else null
@@ -249,4 +279,55 @@ class ListenLog(context: Context, private val deezer: DeezerPublic) {
         edit { it.copy(genres = it.genres + (cacheKey to (g ?: ""))) }
         return g
     }
+}
+
+
+/** Style tags of an artist from MusicBrainz (free, keyless; max 1 request a second, cached). */
+object MusicBrainzTags {
+    private val cache = java.util.concurrent.ConcurrentHashMap<String, List<String>>()
+    private val gate = kotlinx.coroutines.sync.Mutex()
+    @Volatile private var last = 0L
+
+    /** Tags that say nothing about the style (places, languages, "seen live"…). */
+    val GENERIC = setOf(
+        "italian", "italy", "italiano", "american", "usa", "british", "uk", "english", "french", "german", "spanish",
+        "canadian", "rapper", "singer", "singer-songwriter", "producer", "male vocalists", "female vocalists",
+        "seen live", "favorites", "favourite", "musician", "composer", "band", "group", "duo", "21st century", "20th century",
+    )
+
+    suspend fun of(artist: String): List<String> {
+        val key = artist.lowercase().trim()
+        cache[key]?.let { return it }
+        val tags = gate.withLock {
+            cache[key]?.let { return@withLock it }
+            val wait = 1_100 - (System.currentTimeMillis() - last)
+            if (wait > 0) kotlinx.coroutines.delay(wait)
+            last = System.currentTimeMillis()
+            kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { fetch(artist) }
+        }
+        cache[key] = tags
+        return tags
+    }
+
+    private fun fetch(artist: String): List<String> = runCatching {
+        val q = java.net.URLEncoder.encode("artist:\"$artist\"", "UTF-8")
+        val c = java.net.URL("https://musicbrainz.org/ws/2/artist/?query=$q&limit=1&fmt=json").openConnection() as java.net.HttpURLConnection
+        c.connectTimeout = 6_000; c.readTimeout = 8_000
+        c.setRequestProperty("User-Agent", "Vibes/1.0 (https://github.com/blazebaal104/vibes-app)")
+        c.setRequestProperty("Accept", "application/json")
+        val body = try { if (c.responseCode == 200) c.inputStream.bufferedReader().readText() else null } finally { c.disconnect() }
+            ?: return@runCatching emptyList<String>()
+        val o = kotlinx.serialization.json.Json.parseToJsonElement(body) as kotlinx.serialization.json.JsonObject
+        val a = (o["artists"] as? kotlinx.serialization.json.JsonArray)?.firstOrNull() as? kotlinx.serialization.json.JsonObject
+            ?: return@runCatching emptyList<String>()
+        // only a confident match (the search returns *something* for any name)
+        val score = (a["score"] as? kotlinx.serialization.json.JsonPrimitive)?.content?.toIntOrNull() ?: 0
+        if (score < 90) return@runCatching emptyList<String>()
+        (a["tags"] as? kotlinx.serialization.json.JsonArray).orEmpty().mapNotNull { t ->
+            val tt = t as? kotlinx.serialization.json.JsonObject ?: return@mapNotNull null
+            val name = (tt["name"] as? kotlinx.serialization.json.JsonPrimitive)?.content?.lowercase() ?: return@mapNotNull null
+            val count = (tt["count"] as? kotlinx.serialization.json.JsonPrimitive)?.content?.toIntOrNull() ?: 0
+            if (count <= 0) null else name to count
+        }.sortedByDescending { it.second }.map { it.first }
+    }.getOrDefault(emptyList())
 }

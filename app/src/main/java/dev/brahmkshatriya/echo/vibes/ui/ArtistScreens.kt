@@ -69,24 +69,38 @@ fun ArtistFromEngine(a: Artist) {
     }
 }
 
+private class ArtistPage(
+    val info: DeezerPublic.ArtistInfo?, val top: List<SongRef>?,
+    val albums: List<DeezerPublic.AlbumBrief>, val related: List<DeezerPublic.ArtistInfo>,
+)
+
+/** Artist pages already opened this session (kept small). */
+private val artistPageCache = object : LinkedHashMap<Long, ArtistPage>(16, 0.75f, true) {
+    override fun removeEldestEntry(eldest: MutableMap.MutableEntry<Long, ArtistPage>?) = size > 20
+}
+
 @Composable
 fun ArtistScreen(id: Long, name: String = "") {
     val app = LocalApp.current
     val nav = app.nav
     val followed by app.library.artists.collectAsState()
     val isFollowing = followed.any { it.id == id }
-    var info by remember { mutableStateOf<DeezerPublic.ArtistInfo?>(null) }
-    var top by remember { mutableStateOf<List<SongRef>?>(null) }
-    var albums by remember { mutableStateOf<List<DeezerPublic.AlbumBrief>>(emptyList()) }
-    var related by remember { mutableStateOf<List<DeezerPublic.ArtistInfo>>(emptyList()) }
+    // the page comes back instantly (and at the same scroll) when you return from an album
+    val cached = remember(id) { artistPageCache[id] }
+    var info by remember { mutableStateOf(cached?.info) }
+    var top by remember { mutableStateOf(cached?.top) }
+    var albums by remember { mutableStateOf(cached?.albums.orEmpty()) }
+    var related by remember { mutableStateOf(cached?.related.orEmpty()) }
     val playing = nowPlayingKey()
     LaunchedEffect(id) {
+        if (cached != null) return@LaunchedEffect
         info = runCatching { VibesGraph.deezer.artistInfo(id) }.getOrNull()
         top = runCatching { VibesGraph.deezer.artistTop(id, 50).map { it.toSongRef() } }.getOrDefault(emptyList())
         albums = runCatching { VibesGraph.deezer.artistAlbums(id, info?.name ?: name) }.getOrDefault(emptyList())
         related = runCatching {
             VibesGraph.deezer.related(id).take(12).mapNotNull { (rid, _) -> VibesGraph.deezer.artistInfo(rid) }
         }.getOrDefault(emptyList())
+        artistPageCache[id] = ArtistPage(info, top, albums, related)
     }
     val title = info?.name ?: name
     val songs = top.orEmpty()
@@ -152,6 +166,8 @@ fun ArtistScreen(id: Long, name: String = "") {
                     }
                 }
             }
+            // room under the last row: the mini player no longer covers the similar artists' names
+            item { Spacer(Modifier.height(110.dp)) }
         }
     }
 }

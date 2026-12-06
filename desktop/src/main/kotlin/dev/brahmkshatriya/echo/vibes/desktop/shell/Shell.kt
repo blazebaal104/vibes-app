@@ -213,10 +213,14 @@ private fun CenterPane(modifier: Modifier) {
                 radius = w * 0.45f, center = Offset(w * 0.85f, 0f))
         }
         if (desk.overlay == CenterOverlay.Lyrics) LyricsView()
-        else AnimatedContent(
-            nav.current, transitionSpec = { fadeIn(tween(160)).togetherWith(fadeOut(tween(90))) }, label = "page",
-            contentKey = { it },
-        ) { route -> CenterRoute(route) }
+        else {
+            // pages keep their scroll when you go deeper and come back (album → back to the discography)
+            val pageStates = androidx.compose.runtime.saveable.rememberSaveableStateHolder()
+            AnimatedContent(
+                Triple(nav.tab, nav.depth, nav.current), transitionSpec = { fadeIn(tween(160)).togetherWith(fadeOut(tween(90))) }, label = "page",
+                contentKey = { it.third },
+            ) { (t, d, route) -> pageStates.SaveableStateProvider("$t:$d:$route") { CenterRoute(route) } }
+        }
     }
 }
 

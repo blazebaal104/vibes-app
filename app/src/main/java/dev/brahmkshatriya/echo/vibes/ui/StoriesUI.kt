@@ -50,6 +50,9 @@ import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.material.icons.rounded.Favorite
+import androidx.compose.material.icons.rounded.FavoriteBorder
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
@@ -324,9 +327,25 @@ fun StoryViewerScreen(startUserId: String) {
                                 .onSuccess { nav.toast("Risposta inviata") }
                         }
                     }) { Icon(Icons.AutoMirrored.Rounded.Send, "Invia", tint = Color.White) }
-                    else Text("🔥", fontSize = 26.sp, modifier = Modifier.padding(horizontal = 8.dp).clip(CircleShape).clickable {
-                        scope.launch { runCatching { app.social.send(group.user.id, "text", "🔥 alla tua storia \"${story.song.title}\"") }; nav.toast("🔥 inviato") }
-                    })
+                    else {
+                        // ❤️ like on Instagram: just a heart on the story, no message in the chat
+                        var liked by remember(story.id) { mutableStateOf(false) }
+                        LaunchedEffect(story.id) { liked = runCatching { app.social.likedStory(story.id) }.getOrDefault(false) }
+                        val heartScale by androidx.compose.animation.core.animateFloatAsState(if (liked) 1.15f else 1f,
+                            androidx.compose.animation.core.spring(dampingRatio = 0.35f), label = "heart")
+                        Icon(if (liked) Icons.Rounded.Favorite else Icons.Rounded.FavoriteBorder, "Mi piace",
+                            tint = if (liked) Color(0xFFFF2D55) else Color.White,
+                            modifier = Modifier.padding(start = 6.dp).size(30.dp).graphicsLayer { scaleX = heartScale; scaleY = heartScale }
+                                .clip(CircleShape).clickable {
+                                    liked = !liked
+                                    val on = liked
+                                    scope.launch { runCatching { app.social.likeStory(story.id, on) }.onFailure { liked = !on } }
+                                })
+                        // the fire stays for who wants to say it in the chat too
+                        Text("🔥", fontSize = 26.sp, modifier = Modifier.padding(horizontal = 8.dp).clip(CircleShape).clickable {
+                            scope.launch { runCatching { app.social.send(group.user.id, "text", "🔥 alla tua storia \"${story.song.title}\"") }; nav.toast("🔥 inviato") }
+                        })
+                    }
                 } else Spacer(Modifier.weight(1f))
                 Row(Modifier.padding(start = 8.dp).clip(CircleShape).background(Color.White).clickable {
                     clip.stop(); nav.back(); app.engine.play(story.song)
@@ -341,14 +360,15 @@ fun StoryViewerScreen(startUserId: String) {
     viewers?.let { list ->
         AlertDialog(
             onDismissRequest = { viewers = null; paused = false },
-            title = { Text("👁 ${list.size} visualizzazioni") },
+            title = { Text("👁 ${list.size} visualizzazioni" + app.social.storyLikers.size.let { if (it > 0) " · ❤️ $it" else "" }) },
             text = {
                 if (list.isEmpty()) Text("Ancora nessuno.")
                 else LazyColumn(Modifier.height(320.dp)) {
                     items(list, key = { it.id }) { p ->
                         Row(Modifier.fillMaxWidth().padding(vertical = 6.dp), verticalAlignment = Alignment.CenterVertically) {
                             Avatar(p, 40.dp); Spacer(Modifier.width(12.dp))
-                            Column { Text(p.name, style = MaterialTheme.typography.titleSmall); Text("@${p.username}", style = MaterialTheme.typography.bodySmall) }
+                            Column(Modifier.weight(1f)) { Text(p.name, style = MaterialTheme.typography.titleSmall); Text("@${p.username}", style = MaterialTheme.typography.bodySmall) }
+                            if (p.id in app.social.storyLikers) Icon(Icons.Rounded.Favorite, "Ha messo mi piace", tint = Color(0xFFFF2D55))
                         }
                     }
                 }
@@ -562,16 +582,24 @@ fun FollowButton(userId: String, compact: Boolean = false) {
     val following by app.social.following.collectAsState()
     val followers by app.social.followers.collectAsState()
     var confirm by remember { mutableStateOf(false) }
+    val requested by app.social.requested.collectAsState()
     val iFollow = userId in following
     val followsMe = userId in followers
     val name = app.social.people.collectAsState().value[userId]?.name ?: "questa persona"
     when {
         iFollow && followsMe -> Pill(if (compact) "Amici ✓" else "Amici ✓", false, { confirm = true })
         iFollow -> Pill("Seguito", false, { confirm = true })
+        // private-style profile: waiting for them to accept (tap again to withdraw)
+        userId in requested -> Pill("Richiesta inviata", false, {
+            scope.launch { runCatching { app.social.cancelFollowRequest(userId) }; nav.toast("Richiesta annullata") }
+        })
         else -> Pill(if (followsMe) "Segui anche tu" else "Segui", true, {
             scope.launch {
                 runCatching { app.social.follow(userId) }
-                    .onSuccess { if (followsMe) nav.toast("Ora siete amici 🎉 potete chattare e sfidarvi") }
+                    .onSuccess { asked ->
+                        if (asked) nav.toast("Richiesta inviata: $name deve accettarla")
+                        else if (followsMe) nav.toast("Ora siete amici 🎉 potete chattare e sfidarvi")
+                    }
                     .onFailure { nav.toast(it.message ?: "Errore") }
             }
         })

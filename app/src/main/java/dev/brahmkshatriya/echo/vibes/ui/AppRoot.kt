@@ -264,6 +264,7 @@ fun MainScaffold(pendingLink: MutableStateFlow<Uri?>) {
         val reactive = LocalSettings.current.reactiveBackground
         Box(Modifier.fillMaxSize().padding(start = sideW).hazeSource(hazeState)) {
         if (reactive) ReactiveBackground(Modifier.fillMaxSize())
+        val pageStates = androidx.compose.runtime.saveable.rememberSaveableStateHolder()
         AnimatedContent(
             modifier = Modifier.fillMaxSize(),
             targetState = ScreenKey(tabs.indexOf(nav.tab), nav.depth, nav.current),
@@ -290,9 +291,13 @@ fun MainScaffold(pendingLink: MutableStateFlow<Uri?>) {
             },
             label = "screen"
         ) { key ->
-            if (wide) Box(Modifier.fillMaxSize(), contentAlignment = Alignment.TopCenter) {
-                Box(Modifier.widthIn(max = 980.dp).fillMaxHeight()) { Screen(key.route) }
-            } else Screen(key.route)
+            // every page keeps its scroll (and other saved state) while you go deeper and come back:
+            // back from an album lands where you were in the artist's discography, not at the top
+            pageStates.SaveableStateProvider("${key.tab}:${key.depth}:${key.route}") {
+                if (wide) Box(Modifier.fillMaxSize(), contentAlignment = Alignment.TopCenter) {
+                    Box(Modifier.widthIn(max = 980.dp).fillMaxHeight()) { Screen(key.route) }
+                } else Screen(key.route)
+            }
         }
         }
         if (wide) SideMenu(Modifier.align(Alignment.TopStart).width(sideW).fillMaxHeight())

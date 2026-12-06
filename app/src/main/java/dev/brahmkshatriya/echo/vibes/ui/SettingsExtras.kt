@@ -284,6 +284,7 @@ fun LazyListScope.vibesSettings() {
     item { PrivacySwitch("Statistiche della settimana", "Visibili sul tuo profilo (solo la settimana in corso)") { p, b -> p.copy(weekStats = b) } }
     item { PrivacySwitch("Record", "Più ascolti di un brano e più minuti in una settimana") { p, b -> p.copy(records = b) } }
     item { PrivacySwitch("Preferiti", "Artista, brano e playlist preferiti") { p, b -> p.copy(favorites = b) } }
+    item { PrivacySwitch("Approva chi ti segue", "Chi vuole seguirti ti manda una richiesta: la accetti o la ignori dal cuore in Home") { p, b -> p.copy(approveFollowers = b) } }
     item { val s = LocalSettings.current; SwitchRow("Conferme di lettura", "Spunte blu: se le togli non le vedi neanche tu", s.readReceipts) { b -> upd { it.copy(readReceipts = b) } } }
 
     // ---------------- notifications
@@ -393,6 +394,7 @@ private fun PrivacySwitch(title: String, subtitle: String, set: (dev.brahmkshatr
         "Mostra cosa sto ascoltando" -> p.nowPlaying
         "Statistiche della settimana" -> p.weekStats
         "Record" -> p.records
+        "Approva chi ti segue" -> p.approveFollowers
         else -> p.favorites
     }
     SwitchRow(title, subtitle, checked) { b ->

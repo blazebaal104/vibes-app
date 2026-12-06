@@ -16,6 +16,8 @@ import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.decodeFromJsonElement
 import kotlinx.serialization.json.encodeToJsonElement
 import kotlinx.serialization.json.put
+import kotlinx.serialization.json.jsonPrimitive
+import kotlinx.serialization.json.booleanOrNull
 import java.net.URLEncoder
 
 /**
@@ -432,11 +434,61 @@ class Social(context: Context, val supa: Supa) {
         _followers.value = ers
     }
 
-    suspend fun follow(other: String) {
-        val id = uid ?: return
+    /** People I asked to follow who approve their followers (waiting for their answer). */
+    private val _requested = MutableStateFlow<Set<String>>(emptySet())
+    val requested = _requested.asStateFlow()
+
+    /**
+     * Follows [other]; if they approve their followers, sends a request instead.
+     * Returns true when it became a request.
+     */
+    suspend fun follow(other: String): Boolean {
+        val id = uid ?: return false
+        val target = _people.value[other] ?: runCatching { profile(other) }.getOrNull()
+        if (target?.privacy?.approveFollowers == true) {
+            supa.insertIgnore("vibes_follow_requests", buildJsonObject { put("follower_id", id); put("followee_id", other) })
+            _requested.update { it + other }
+            return true
+        }
         _following.update { it + other }
         supa.insertIgnore("vibes_follows", buildJsonObject { put("follower_id", id); put("followee_id", other) })
         refreshFollows(); refreshFriends()
+        return false
+    }
+
+    /** Withdraws a follow request I sent. */
+    suspend fun cancelFollowRequest(other: String) {
+        val id = uid ?: return
+        supa.delete("vibes_follow_requests", "follower_id=eq.$id&followee_id=eq.$other")
+        _requested.update { it - other }
+    }
+
+    /** Requests I sent that are still waiting. */
+    suspend fun refreshSentRequests() {
+        val id = uid ?: return
+        _requested.value = supa.select("vibes_follow_requests", "follower_id=eq.$id&select=followee_id")
+            .mapNotNull { (it as JsonObject).str("followee_id") }.toSet()
+    }
+
+    /** People who asked to follow ME (newest first). */
+    suspend fun followRequests(): List<Profile> {
+        val id = uid ?: return emptyList()
+        val ids = supa.select("vibes_follow_requests", "followee_id=eq.$id&select=follower_id&order=created_at.desc")
+            .mapNotNull { (it as JsonObject).str("follower_id") }
+        if (ids.isEmpty()) return emptyList()
+        val map = supa.select("vibes_profiles", "id=in.(${ids.joinToString(",")})&select=*")
+            .map { json.decodeFromJsonElement<Profile>(it) }.associateBy { it.id }
+        return ids.mapNotNull { map[it] }
+    }
+
+    suspend fun acceptFollow(requester: String) {
+        supa.rpc("vibes_accept_follow", buildJsonObject { put("requester", requester) })
+        refreshFollows(); refreshFriends()
+    }
+
+    suspend fun ignoreFollow(requester: String) {
+        val id = uid ?: return
+        supa.delete("vibes_follow_requests", "follower_id=eq.$requester&followee_id=eq.$id")
     }
 
     suspend fun unfollow(other: String) {
@@ -726,10 +778,32 @@ class Social(context: Context, val supa: Supa) {
         _stories.update { groups -> groups.map { g -> if (g.stories.any { it.id == storyId }) g.copy(seen = g.seen + storyId) else g } }
     }
 
+    /** Who put a heart on my story (filled by [storyViewers]). */
+    val storyLikers = mutableSetOf<String>()
+
+    /**
+     * A heart on someone's story, like Instagram: no chat message, the owner sees it among the
+     * viewers and on the activity heart.
+     */
+    suspend fun likeStory(storyId: String, on: Boolean) {
+        val id = uid ?: return
+        runCatching { supa.insertIgnore("vibes_story_views", buildJsonObject { put("story_id", storyId); put("viewer_id", id) }) }
+        supa.update("vibes_story_views", "story_id=eq.$storyId&viewer_id=eq.$id", buildJsonObject { put("liked", on) })
+    }
+
+    /** Did I already put a heart on this story? */
+    suspend fun likedStory(storyId: String): Boolean {
+        val id = uid ?: return false
+        return supa.select("vibes_story_views", "story_id=eq.$storyId&viewer_id=eq.$id&select=liked")
+            .firstOrNull()?.let { (it as JsonObject)["liked"]?.jsonPrimitive?.booleanOrNull } ?: false
+    }
+
     /** Who saw one of my stories. */
     suspend fun storyViewers(storyId: String): List<Profile> {
-        val ids = supa.select("vibes_story_views", "story_id=eq.$storyId&select=viewer_id&order=viewed_at.desc")
-            .mapNotNull { (it as JsonObject).str("viewer_id") }
+        val rows = supa.select("vibes_story_views", "story_id=eq.$storyId&select=viewer_id,liked&order=viewed_at.desc")
+        storyLikers.clear()
+        rows.forEach { r -> val o = r as JsonObject; if (o["liked"]?.jsonPrimitive?.booleanOrNull == true) o.str("viewer_id")?.let { storyLikers += it } }
+        val ids = rows.mapNotNull { (it as JsonObject).str("viewer_id") }
         if (ids.isEmpty()) return emptyList()
         val map = supa.select("vibes_profiles", "id=in.(${ids.joinToString(",")})&select=*")
             .map { json.decodeFromJsonElement<Profile>(it) }.associateBy { it.id }

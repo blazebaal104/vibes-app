@@ -259,6 +259,9 @@ fun WeekFull(w: WeekSummary, index: Int, inset: Boolean = true) {
         // ---- genre
         if (w.genres.isNotEmpty()) {
             val total = w.genres.sumOf { it.minutes }.coerceAtLeast(1)
+            // tap a genre: its sub-genres (trap, drill, jazz rap…) from what you listened to
+            var openGenre by remember { mutableStateOf<String?>(null) }
+            openGenre?.let { gname -> SubgenresDialog(w.weekStart, gname) { openGenre = null } }
             Column(
                 Modifier.fillMaxWidth().clip(RoundedCornerShape(20.dp)).background(Brush.linearGradient(listOf(b, a))).padding(18.dp)
             ) {
@@ -269,7 +272,8 @@ fun WeekFull(w: WeekSummary, index: Int, inset: Boolean = true) {
                     val pct = g.minutes * 100 / total
                     val anim = remember { Animatable(0f) }
                     LaunchedEffect(g.name) { anim.animateTo(pct / 100f, tween(800, easing = FastOutSlowInEasing)) }
-                    Row(Modifier.padding(vertical = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Row(Modifier.clip(RoundedCornerShape(8.dp)).clickable { openGenre = g.name }.padding(vertical = 4.dp),
+                        verticalAlignment = Alignment.CenterVertically) {
                         Text(g.name, style = MaterialTheme.typography.labelLarge, color = Color.White, modifier = Modifier.width(110.dp),
                             maxLines = 1, overflow = TextOverflow.Ellipsis)
                         Box(Modifier.weight(1f).height(10.dp).clip(CircleShape).background(Color.White.copy(alpha = 0.2f))) {
@@ -310,6 +314,44 @@ fun WeekFull(w: WeekSummary, index: Int, inset: Boolean = true) {
             }
         }
     }
+}
+
+@Composable
+private fun SubgenresDialog(weekStart: String, genre: String, onDismiss: () -> Unit) {
+    var subs by remember { mutableStateOf<List<dev.brahmkshatriya.echo.vibes.backend.RankedName>?>(null) }
+    LaunchedEffect(genre) { subs = runCatching { VibesGraph.listens.subgenres(weekStart, genre) }.getOrDefault(emptyList()) }
+    androidx.compose.material3.AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text(genre) },
+        text = {
+            val list = subs
+            when {
+                list == null -> Column(horizontalAlignment = Alignment.CenterHorizontally, modifier = Modifier.fillMaxWidth()) {
+                    androidx.compose.material3.CircularProgressIndicator()
+                    Text("Cerco gli stili dei tuoi artisti…", style = MaterialTheme.typography.bodySmall, modifier = Modifier.padding(top = 10.dp))
+                }
+                list.isEmpty() -> Text("Non ho trovato sottogeneri per questa settimana.", style = MaterialTheme.typography.bodyMedium)
+                else -> {
+                    val total = list.sumOf { it.minutes }.coerceAtLeast(1)
+                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        list.forEach { sg ->
+                            val pct = (sg.minutes * 100 / total).coerceAtLeast(1)
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                Text(sg.name, style = MaterialTheme.typography.labelLarge, modifier = Modifier.width(120.dp), maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                Box(Modifier.weight(1f).height(8.dp).clip(CircleShape).background(MaterialTheme.colorScheme.surfaceVariant)) {
+                                    Box(Modifier.fillMaxWidth(pct / 100f).fillMaxHeight().clip(CircleShape).background(MaterialTheme.colorScheme.primary))
+                                }
+                                Text("$pct%", style = MaterialTheme.typography.labelMedium, modifier = Modifier.padding(start = 8.dp).width(38.dp), textAlign = TextAlign.End)
+                            }
+                        }
+                        Text("Stili presi da MusicBrainz in base agli artisti che hai ascoltato.", style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    }
+                }
+            }
+        },
+        confirmButton = { androidx.compose.material3.TextButton(onClick = onDismiss) { Text("Chiudi") } }
+    )
 }
 
 private fun highlight(w: WeekSummary): Pair<String, String>? {

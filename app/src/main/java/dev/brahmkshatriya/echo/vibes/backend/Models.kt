@@ -158,6 +158,8 @@ data class Privacy(
     val weekStats: Boolean = true,
     val records: Boolean = true,
     val favorites: Boolean = true,
+    /** Like a private Instagram profile: people send a request, you accept or ignore it. */
+    val approveFollowers: Boolean = false,
 )
 
 @Serializable
