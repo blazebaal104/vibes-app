@@ -81,6 +81,7 @@ import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.draw.blur
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
@@ -198,7 +199,15 @@ fun SlideMedia(
 ) {
     val tf = Modifier.graphicsLayer { scaleX = zoom; scaleY = zoom; translationX = offX * size.width; translationY = offY * size.height }
     if (type == "image") {
-        AsyncImage(source, null, contentScale = ContentScale.Crop, modifier = modifier.fillMaxSize().then(tf))
+        // The WHOLE photo, like the camera framed it: a camera photo is 3:4 and the story 9:16, so
+        // "crop to fill" cut the sides off (zoom on the centre: of three people the third was out).
+        // Now it fits, with a blurred copy filling the space around (like Instagram); pinching in
+        // the editor still zooms when you want it full-screen.
+        androidx.compose.foundation.layout.Box(modifier.fillMaxSize()) {
+            AsyncImage(source, null, contentScale = ContentScale.Crop, alpha = 0.55f,
+                modifier = Modifier.fillMaxSize().blur(40.dp))
+            AsyncImage(source, null, contentScale = ContentScale.Fit, modifier = Modifier.fillMaxSize().then(tf))
+        }
         return
     }
     val context = LocalContext.current
@@ -219,7 +228,13 @@ fun SlideMedia(
     LaunchedEffect(playing) { if (playing) player.play() else player.pause() }
     DisposableEffect(source) { onDispose { player.release() } }
     AndroidView(
-        factory = { c -> PlayerView(c).apply { useController = false; resizeMode = AspectRatioFrameLayout.RESIZE_MODE_ZOOM; this.player = player } },
+        factory = { c -> PlayerView(c).apply {
+            useController = false
+            // the whole video as it was filmed (ZOOM cut the sides off landscape/3:4 videos)
+            resizeMode = AspectRatioFrameLayout.RESIZE_MODE_FIT
+            setShutterBackgroundColor(0xFF000000.toInt())
+            this.player = player
+        } },
         update = { it.player = player },
         modifier = modifier.fillMaxSize().then(tf)
     )
