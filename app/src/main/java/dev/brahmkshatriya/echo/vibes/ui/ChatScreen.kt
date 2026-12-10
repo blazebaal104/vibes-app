@@ -91,7 +91,21 @@ import kotlinx.coroutines.withContext
 import java.io.ByteArrayOutputStream
 import java.io.File
 
-private fun mediaDir(context: Context) = File(context.cacheDir, "vibes_media").apply { mkdirs() }
+/**
+ * Chat attachments live in filesDir, not cacheDir: the cloud copy is deleted once received, so this is
+ * the only copy left, and Android empties the cache on its own when space runs low (photos were lost).
+ * Files saved in the cache by older versions are moved here. Does disk work: call it off the main thread.
+ */
+private fun mediaDir(context: Context): File {
+    val dir = File(context.filesDir, "vibes_media").apply { mkdirs() }
+    File(context.cacheDir, "vibes_media").listFiles()?.forEach { old ->
+        // leftovers of interrupted recordings/downloads are not attachments
+        if (old.name.startsWith("rec_") || old.name.endsWith(".part")) return@forEach
+        val kept = File(dir, old.name)
+        if (!kept.exists()) old.renameTo(kept)
+    }
+    return dir
+}
 
 private fun extFor(mime: String) = when {
     mime.contains("png") -> "png"
@@ -213,7 +227,7 @@ fun ChatScreen(friendId: String) {
         if (ContextCompat.checkSelfPermission(context, Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) {
             micPermission.launch(Manifest.permission.RECORD_AUDIO); return
         }
-        val f = File(mediaDir(context), "rec_${System.currentTimeMillis()}.m4a")
+        val f = File(context.cacheDir, "rec_${System.currentTimeMillis()}.m4a")
         val r = (if (Build.VERSION.SDK_INT >= 31) MediaRecorder(context) else @Suppress("DEPRECATION") MediaRecorder()).apply {
             setAudioSource(MediaRecorder.AudioSource.MIC)
             setOutputFormat(MediaRecorder.OutputFormat.MPEG_4)
