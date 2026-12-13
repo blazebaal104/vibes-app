@@ -209,6 +209,7 @@ fun DzAlbumScreen(id: Long) {
                     art = { Cover(a?.cover, Modifier.size(220.dp), RoundedCornerShape(8.dp)) },
                     onPlay = { app.engine.playAll(songs) },
                     onShuffle = { app.engine.playAll(songs, shuffle = true) },
+                    queue = songs,
                     actions = {
                         // an album is saved as itself (in the library, not editable), never copied into a playlist
                         val albums by app.library.albums.collectAsState()

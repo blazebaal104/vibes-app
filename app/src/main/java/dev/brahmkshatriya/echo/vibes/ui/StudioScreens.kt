@@ -210,6 +210,7 @@ fun StudioScreen() {
     val prefs = LocalSettings.current
     val following by app.social.following.collectAsState()
     var latest by remember { mutableStateOf<List<Upload>?>(null) }
+    var showAllNew by remember { mutableStateOf(false) }
     var trending by remember { mutableStateOf<List<Upload>>(emptyList()) }
     var friends by remember { mutableStateOf<List<Upload>>(emptyList()) }
     var mine by remember { mutableStateOf<List<Upload>>(emptyList()) }
@@ -301,8 +302,17 @@ fun StudioScreen() {
             val list = latest
             if (list == null) item { Box(Modifier.fillMaxWidth().padding(30.dp), contentAlignment = Alignment.Center) { androidx.compose.material3.CircularProgressIndicator() } }
             else if (list.isEmpty()) item { EmptyState("🎙️", "Ancora nessun brano", "Sii il primo a pubblicare la tua musica su Vibes.") }
-            else itemsIndexed(list, key = { _, u -> "n" + u.id }) { i, u ->
-                UploadRow(u, people[u.userId], Modifier.enter(i), liked = u.id in likes, onLike = { toggleLike(u) }) { playUploads(app, list, i) }
+            else {
+                // the first ones, then "Vedi tutti" (the list only grows)
+                val shown = if (showAllNew) list else list.take(NEW_UPLOADS_PREVIEW)
+                itemsIndexed(shown, key = { _, u -> "n" + u.id }) { i, u ->
+                    UploadRow(u, people[u.userId], Modifier.enter(i), liked = u.id in likes, onLike = { toggleLike(u) }) { playUploads(app, list, i) }
+                }
+                if (list.size > NEW_UPLOADS_PREVIEW) item(key = "n-more") {
+                    androidx.compose.material3.TextButton(onClick = { showAllNew = !showAllNew }, modifier = Modifier.padding(horizontal = 8.dp)) {
+                        Text(if (showAllNew) "Mostra meno" else "Vedi tutti (${list.size})")
+                    }
+                }
             }
         }
     }
@@ -382,6 +392,9 @@ fun UploadRow(u: Upload, owner: Profile?, modifier: Modifier = Modifier, onDelet
 }
 
 /** Profile section: songs the user published. */
+private const val PROFILE_UPLOADS_PREVIEW = 10
+private const val NEW_UPLOADS_PREVIEW = 15
+
 @Composable
 fun ProfileUploads(p: Profile, isMe: Boolean) {
     val app = LocalApp.current
@@ -409,10 +422,16 @@ fun ProfileUploads(p: Profile, isMe: Boolean) {
             }
             Text("Brani", style = MaterialTheme.typography.titleMedium, modifier = Modifier.padding(start = 16.dp, top = 12.dp, bottom = 2.dp))
         }
-        list.forEachIndexed { i, u ->
+        // only the first ones, then "Vedi tutti": a long list buried the rest of the profile
+        var showAll by remember(p.id) { mutableStateOf(false) }
+        val shown = if (showAll) list else list.take(PROFILE_UPLOADS_PREVIEW)
+        shown.forEachIndexed { i, u ->
             UploadRow(u, null, onDelete = if (isMe) ({ confirm = u }) else null) {
                 playUploads(app, list, i)
             }
+        }
+        if (list.size > PROFILE_UPLOADS_PREVIEW) androidx.compose.material3.TextButton(onClick = { showAll = !showAll }, modifier = Modifier.padding(horizontal = 8.dp)) {
+            Text(if (showAll) "Mostra meno" else "Vedi tutti (${list.size})")
         }
     }
     confirm?.let { u ->
@@ -916,7 +935,8 @@ private fun Waveform(seed: String, progress: Float, playing: Boolean) {
 }
 
 private fun downloadSample(context: Context, name: String, url: String) {
-    val ext = url.substringAfterLast('.', "wav").take(4)
+    // extension from the path only (a "?token=" query used to end up in the file name)
+    val ext = url.substringBefore('?').substringAfterLast('/').substringAfterLast('.', "wav").take(4).ifBlank { "wav" }
     val req = DownloadManager.Request(Uri.parse(url))
         .setTitle(name)
         .setNotificationVisibility(DownloadManager.Request.VISIBILITY_VISIBLE_NOTIFY_COMPLETED)

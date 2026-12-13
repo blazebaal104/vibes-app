@@ -380,7 +380,6 @@ fun ProfileScreen(userId: String?) {
             }
             if (!isMe && p.privacy.weekStats) item { FriendWeekCard(p, Modifier.padding(16.dp)) }
             if (isMe || p.privacy.favorites) item { FavoritesSection(p, isMe) }
-            item(key = "uploads") { ProfileUploads(p, isMe) }
             item {
                 SectionTitle("Top 4")
                 Row(Modifier.padding(horizontal = 16.dp), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
@@ -406,6 +405,8 @@ fun ProfileScreen(userId: String?) {
                     modifier = Modifier.padding(16.dp)
                 )
             }
+            // Top 4 first, then the published songs (they can be many)
+            item(key = "uploads") { ProfileUploads(p, isMe) }
             if (isMe) item {
                 val r = remember { runCatching { dev.brahmkshatriya.echo.vibes.VibesGraph.listens.records() }.getOrNull() }
                 r?.takeIf { it.mostMinutes > 0 }?.let { RecordsCard(it, Modifier.padding(16.dp)) }

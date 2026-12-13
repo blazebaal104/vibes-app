@@ -257,6 +257,27 @@ class MusicEngine(
 
     fun play(song: SongRef) = play(song.ext, listOf(song.toTrack()))
 
+    /**
+     * "Riproduci dopo" ([next] = right after the current song) / "Aggiungi alla coda" (at the end)
+     * for one song or a whole playlist. Nothing playing: the songs simply start.
+     * Returns the message to show.
+     */
+    fun enqueue(songs: List<SongRef>, next: Boolean): String? {
+        if (songs.isEmpty()) return null
+        if (currentKey() == null) { playAll(songs); return null }
+        if (songs.any { it.ext == DEEZER } && !DeezerAuth.canPlay()) return null
+        // songs from different sources go in as consecutive blocks; when inserting "next", the blocks
+        // are added in reverse so they end up in the original order
+        val groups = songs.groupBy { it.ext }.entries.toList()
+        (if (next) groups.asReversed() else groups).forEach { (ext, l) -> player.addToQueue(ext, l.map { it.toTrack() }, next) }
+        return when {
+            next && songs.size == 1 -> "Partirà dopo questo brano"
+            next -> "${songs.size} brani partiranno dopo questo"
+            songs.size == 1 -> "Aggiunto alla coda"
+            else -> "${songs.size} brani aggiunti alla coda"
+        }
+    }
+
     // ------------------------------------------------------------------ one song -> "radio"
 
     private val scope = kotlinx.coroutines.MainScope()

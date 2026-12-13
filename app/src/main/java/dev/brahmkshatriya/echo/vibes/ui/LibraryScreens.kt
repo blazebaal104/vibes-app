@@ -27,6 +27,8 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
+import androidx.compose.material.icons.automirrored.rounded.QueueMusic
+import androidx.compose.material.icons.rounded.SkipNext
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.Delete
 import androidx.compose.material.icons.rounded.Download
@@ -276,8 +278,11 @@ fun PlaylistDialog(editing: VibesPlaylist?, onDismiss: () -> Unit, onDone: (Stri
 fun CollectionHeader(
     title: String, subtitle: String, art: @Composable () -> Unit,
     onPlay: () -> Unit, onShuffle: () -> Unit, actions: @Composable () -> Unit = {},
+    /** Songs of the page: shows the "metti in coda" button (after the current song / at the end). */
+    queue: List<SongRef>? = null,
 ) {
-    val nav = LocalApp.current.nav
+    val app = LocalApp.current
+    val nav = app.nav
     Column(Modifier.fillMaxWidth().statusBarsPadding()) {
         // PC: back is in the window's top bar
         if (!PlatformUI.isDesktop) IconButton(onClick = { nav.back() }, modifier = Modifier.padding(4.dp)) { Icon(Icons.AutoMirrored.Rounded.ArrowBack, "Indietro") }
@@ -295,6 +300,22 @@ fun CollectionHeader(
             ) { Icon(Icons.Rounded.PlayArrow, "Riproduci", tint = MaterialTheme.colorScheme.onPrimary, modifier = Modifier.size(34.dp)) }
             Spacer(Modifier.width(6.dp))
             IconButton(onClick = onShuffle) { Icon(Icons.Rounded.Shuffle, "Casuale", modifier = Modifier.size(28.dp)) }
+            if (!queue.isNullOrEmpty()) Box {
+                var open by remember { mutableStateOf(false) }
+                IconButton(onClick = { open = true }) {
+                    Icon(Icons.AutoMirrored.Rounded.QueueMusic, "Metti in coda", modifier = Modifier.size(28.dp))
+                }
+                androidx.compose.material3.DropdownMenu(open, { open = false }) {
+                    androidx.compose.material3.DropdownMenuItem(
+                        text = { Text("Riproduci dopo il brano attuale") },
+                        leadingIcon = { Icon(Icons.Rounded.SkipNext, null) },
+                        onClick = { open = false; app.engine.enqueue(queue, next = true)?.let { nav.toast(it) } })
+                    androidx.compose.material3.DropdownMenuItem(
+                        text = { Text("Aggiungi in fondo alla coda") },
+                        leadingIcon = { Icon(Icons.AutoMirrored.Rounded.QueueMusic, null) },
+                        onClick = { open = false; app.engine.enqueue(queue, next = false)?.let { nav.toast(it) } })
+                }
+            }
             Spacer(Modifier.weight(1f))
             actions()
         }
@@ -336,6 +357,7 @@ fun PlaylistScreen(id: String) {
                     p.name, "${p.songs.size} brani" + (if (p.collabId != null) " · 👥 condivisa" else "") + (p.from?.let { " · da $it" } ?: ""),
                     art = { PlaylistArt(p, Modifier.size(220.dp)) },
                     onPlay = { app.engine.playAll(p.songs, ctx = p) }, onShuffle = { app.engine.playAll(p.songs, shuffle = true, ctx = p) },
+                    queue = p.songs,
                     actions = {
                         KaraokePrepButton(p.songs)
                         DownloadAllButton(p.songs, p.name)
@@ -391,6 +413,7 @@ fun LikedScreen() {
                             contentAlignment = Alignment.Center) { Icon(Icons.Rounded.Favorite, null, tint = Color.White, modifier = Modifier.size(80.dp)) }
                     },
                     onPlay = { app.engine.playAll(liked) }, onShuffle = { app.engine.playAll(liked, shuffle = true) },
+                    queue = liked,
                     actions = { DownloadAllButton(liked, "Brani che ti piacciono") }
                 )
             }
@@ -434,6 +457,7 @@ fun MediaScreen(item: EchoMediaItem) {
                     },
                     onPlay = { tracks?.let { app.engine.play(extId, it, 0, full) } },
                     onShuffle = { tracks?.let { app.engine.play(extId, it.shuffled(), 0, full) } },
+                    queue = songs,
                     actions = {
                         if (songs.isNotEmpty() && full !is Album) IconButton(onClick = {
                             scope.launch {
@@ -497,6 +521,7 @@ fun SharedPlaylistScreen(id: String, collabId: String? = null) {
                     name, "${tracks.size} brani" + (owner?.let { " · condivisa da $it" } ?: ""),
                     art = { PlaylistArt(asLocal, Modifier.size(220.dp)) },
                     onPlay = { app.engine.playAll(tracks) }, onShuffle = { app.engine.playAll(tracks, shuffle = true) },
+                    queue = tracks,
                 )
             }
             item {
@@ -638,6 +663,7 @@ fun DownloadsScreen() {
                             contentAlignment = Alignment.Center) { Icon(Icons.Rounded.Download, null, tint = Color.White, modifier = Modifier.size(80.dp)) }
                     },
                     onPlay = { app.engine.playAll(songs) }, onShuffle = { app.engine.playAll(songs, shuffle = true) },
+                    queue = songs,
                     actions = { if (songs.isNotEmpty()) IconButton(onClick = { clearing = true }) { Icon(Icons.Rounded.Delete, "Elimina tutti") } }
                 )
             }

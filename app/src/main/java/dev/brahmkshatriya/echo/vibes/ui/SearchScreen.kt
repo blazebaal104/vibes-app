@@ -317,6 +317,7 @@ fun DzPlaylistScreen(id: Long) {
                 CollectionHeader(info?.title ?: "", "${info?.owner ?: ""} · ${list.size} brani",
                     art = { Cover(info?.picture, Modifier.size(220.dp), RoundedCornerShape(8.dp)) },
                     onPlay = { app.engine.playAll(list) }, onShuffle = { app.engine.playAll(list, shuffle = true) },
+                    queue = list,
                     actions = {
                         if (list.isNotEmpty()) androidx.compose.material3.IconButton(onClick = {
                             val p = app.library.createPlaylist(info?.title ?: "Playlist", "🎵", avatarColors.random(), list, cover = info?.picture)
@@ -388,6 +389,7 @@ fun GenreScreen(name: String) {
                     art = { Cover(info?.picture, Modifier.size(220.dp), RoundedCornerShape(8.dp)) },
                     onPlay = { songs?.let { app.engine.playAll(it) } },
                     onShuffle = { songs?.let { app.engine.playAll(it, shuffle = true) } },
+                    queue = songs,
                     actions = {
                         if (!songs.isNullOrEmpty()) androidx.compose.material3.IconButton(onClick = {
                             val p = app.library.createPlaylist(g.name, "🎧", avatarColors.random(), songs!!, cover = info?.picture)

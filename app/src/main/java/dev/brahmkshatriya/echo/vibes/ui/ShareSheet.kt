@@ -31,6 +31,8 @@ import androidx.compose.material.icons.rounded.ContentCopy
 import androidx.compose.material.icons.rounded.PlaylistAdd
 import androidx.compose.material.icons.rounded.AddCircle
 import androidx.compose.material.icons.rounded.Share
+import androidx.compose.material.icons.rounded.SkipNext
+import androidx.compose.material.icons.automirrored.rounded.QueueMusic
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
@@ -182,6 +184,12 @@ fun ShareSheet(item: ShareItem, onDismiss: () -> Unit) {
             Text("Altre opzioni", style = MaterialTheme.typography.titleLarge, modifier = Modifier.padding(start = 16.dp, top = 18.dp, bottom = 4.dp))
             when (item) {
                 is ShareItem.Song -> {
+                    ShareOption(Icons.Rounded.SkipNext, "Riproduci dopo") {
+                        onDismiss(); app.engine.enqueue(listOf(item.song), next = true)?.let { app.nav.toast(it) }
+                    }
+                    ShareOption(Icons.AutoMirrored.Rounded.QueueMusic, "Aggiungi alla coda") {
+                        onDismiss(); app.engine.enqueue(listOf(item.song), next = false)?.let { app.nav.toast(it) }
+                    }
                     ShareOption(Icons.Rounded.AddCircle, "Aggiungi alla tua storia") { onDismiss(); app.nav.open(Route.NewStory(item.song)) }
                     ShareOption(Icons.Rounded.PlaylistAdd, "Aggiungi a playlist") { onDismiss(); app.nav.addToPlaylist = item.song }
                     val offline = dev.brahmkshatriya.echo.vibes.music.VibesOffline
@@ -197,6 +205,14 @@ fun ShareSheet(item: ShareItem, onDismiss: () -> Unit) {
                     }
                 }
                 is ShareItem.Playlist -> {
+                    if (item.playlist.songs.isNotEmpty()) {
+                        ShareOption(Icons.Rounded.SkipNext, "Riproduci dopo il brano attuale") {
+                            onDismiss(); app.engine.enqueue(item.playlist.songs, next = true)?.let { app.nav.toast(it) }
+                        }
+                        ShareOption(Icons.AutoMirrored.Rounded.QueueMusic, "Aggiungi alla coda") {
+                            onDismiss(); app.engine.enqueue(item.playlist.songs, next = false)?.let { app.nav.toast(it) }
+                        }
+                    }
                     ShareOption(Icons.Rounded.Share, "Condividi su altre app") {
                         scope.launch {
                             runCatching { app.social.publishPlaylist(SharedPlaylist(name = item.playlist.name, tracks = item.playlist.songs)) }

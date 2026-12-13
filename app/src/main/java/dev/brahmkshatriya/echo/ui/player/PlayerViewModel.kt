@@ -702,6 +702,28 @@ class PlayerViewModel(
         }
     }
 
+    /**
+     * Vibes: "Riproduci dopo" / "Aggiungi alla coda" for already-loaded songs (one song or a whole
+     * playlist). [next] = right after the current song, otherwise at the end. Same signature as the
+     * desktop PlayerViewModel, so shared UI code can call it. Empty queue: the songs simply start.
+     */
+    fun addToQueue(extId: String, tracks: List<Track>, next: Boolean) {
+        if (tracks.isEmpty()) return
+        val empty = browser.value?.mediaItemCount == 0
+        if (empty) ColdStartPlayProbe.recordUi()
+        withBrowser { controller ->
+            val items = tracks.map { MediaItemUtils.build(app, downloadFlow.value, MediaState.Unloaded(extId, it), null) }
+            if (controller.mediaItemCount == 0) {
+                controller.setMediaItems(items, 0, 0)
+                controller.prepare()
+                controller.play()
+            } else {
+                val at = if (next) (controller.currentMediaItemIndex + 1).coerceAtMost(controller.mediaItemCount) else controller.mediaItemCount
+                controller.addMediaItems(at, items)
+            }
+        }
+    }
+
     fun backfillQueue(
         extensionId: String, item: EchoMediaItem, loaded: Boolean, startTrackId: String,
         respectShuffle: Boolean = false,
