@@ -37,6 +37,9 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.offset
@@ -65,6 +68,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -104,7 +108,8 @@ import dev.brahmkshatriya.echo.vibes.backend.SongRef
 import dev.brahmkshatriya.echo.vibes.backend.StoryMedia
 import dev.brahmkshatriya.echo.vibes.backend.StoryStyle
 import dev.brahmkshatriya.echo.vibes.backend.StoryText
-import dev.brahmkshatriya.echo.vibes.games.ClipPlayer
+import dev.brahmkshatriya.echo.vibes.backend.StoryLyric
+import dev.brahmkshatriya.echo.vibes.music.StoryAudio
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
@@ -165,6 +170,68 @@ fun AnimatedStoryText(t: StoryText, key: Any, modifier: Modifier = Modifier) {
                 }
             }
         )
+    }
+}
+
+val lyricAnims = listOf("karaoke" to "Karaoke", "pop" to "Pop", "typewriter" to "Macchina", "fade" to "Dissolvenza",
+    "bounce" to "Rimbalzo", "glow" to "Brillio")
+
+/** The line of [lines] being sung at song time [t] (ms), or -1 (before the first / in a long gap). */
+fun lyricIndexAt(lines: List<StoryLyric>, t: Long): Int {
+    val i = lines.indexOfLast { it.start <= t }
+    if (i < 0) return -1
+    val l = lines[i]
+    // a line stays until the next one starts, or a little after its end in a long instrumental gap
+    val next = lines.getOrNull(i + 1)?.start ?: Long.MAX_VALUE
+    val until = minOf(maxOf(l.end, l.start + 1500) + 2500, next)
+    return if (t < until) i else -1
+}
+
+/**
+ * Lyrics of a story in sync with the song: the line being sung, with the chosen animation
+ * ("karaoke" fills the line as it is sung). [timeMs] = song time now. [onMoveY] = draggable (editor).
+ */
+@Composable
+fun StoryLyricsLayer(
+    lines: List<StoryLyric>, timeMs: () -> Long, anim: String, color: String, y: Float,
+    onMoveY: ((Float) -> Unit)? = null,
+) {
+    if (lines.isEmpty()) return
+    var t by remember { mutableLongStateOf(timeMs()) }
+    LaunchedEffect(Unit) { while (true) { androidx.compose.runtime.withFrameMillis { }; t = timeMs() } }
+    val idx = lyricIndexAt(lines, t)
+    val c = parseColor(color)
+    BoxWithConstraints(Modifier.fillMaxSize()) {
+        val h = constraints.maxHeight.toFloat()
+        var boxH by remember { mutableIntStateOf(0) }
+        Box(
+            Modifier.fillMaxWidth()
+                .offset { IntOffset(0, (y * h - boxH / 2).roundToInt()) }
+                .onSizeChanged { boxH = it.height }
+                .then(if (onMoveY != null) Modifier.pointerInput(Unit) {
+                    detectDragGestures { change, drag -> change.consume(); onMoveY(((y * h + drag.y) / h).coerceIn(0.08f, 0.85f)) }
+                } else Modifier)
+                .padding(horizontal = 28.dp, vertical = 8.dp),
+            contentAlignment = Alignment.Center,
+        ) {
+            val line = lines.getOrNull(idx)
+            if (line == null) {
+                Text(if (onMoveY != null) "♪ testo ♪" else "♪", color = c.copy(alpha = 0.7f), fontSize = 26.sp, fontWeight = FontWeight.ExtraBold,
+                    style = TextStyle(shadow = Shadow(Color.Black.copy(alpha = 0.6f), blurRadius = 8f)))
+            } else if (anim == "karaoke") {
+                val p = ((t - line.start).toFloat() / (line.end - line.start).coerceAtLeast(400)).coerceIn(0f, 1f)
+                val n = (line.text.length * p).roundToInt()
+                val text = androidx.compose.ui.text.buildAnnotatedString {
+                    pushStyle(androidx.compose.ui.text.SpanStyle(color = c)); append(line.text.take(n)); pop()
+                    pushStyle(androidx.compose.ui.text.SpanStyle(color = c.copy(alpha = 0.4f))); append(line.text.drop(n)); pop()
+                }
+                Text(text, fontSize = 28.sp, fontWeight = FontWeight.ExtraBold, textAlign = TextAlign.Center,
+                    style = TextStyle(shadow = Shadow(Color.Black.copy(alpha = 0.6f), blurRadius = 8f)))
+            } else {
+                // same animations as the story texts, replayed for every new line
+                AnimatedStoryText(StoryText(line.text, size = 28f, color = color, anim = anim), "lyr-$idx-${line.start}-$anim")
+            }
+        }
     }
 }
 
@@ -341,8 +408,23 @@ fun NewStoryScreen(initial: SongRef?) {
     var draft by remember { mutableStateOf(StoryText("")) }
     var posting by remember { mutableStateOf<String?>(null) }
     var started by remember { mutableStateOf(initial != null) }
-    val clip = remember { ClipPlayer(context) }
+    val clip = remember { StoryAudio(context, app.engine) }
     DisposableEffect(Unit) { app.engine.pause(); onDispose { clip.release() } }
+    // full song: start anywhere in the track (null = still loading, false = only the 30 s preview)
+    var fullOk by remember { mutableStateOf<Boolean?>(null) }
+    var fullLen by remember { mutableLongStateOf(0L) }
+    var songLen by remember { mutableLongStateOf(15_000L) }
+    // synced lyrics shown on the story
+    var lyricsOn by remember { mutableStateOf(false) }
+    var lyricLines by remember { mutableStateOf<List<StoryLyric>?>(null) }
+    var lyricsLoading by remember { mutableStateOf(false) }
+    var lyricsAnim by remember { mutableStateOf("karaoke") }
+    var lyricsColor by remember { mutableStateOf("#FFFFFF") }
+    var lyricsY by remember { mutableFloatStateOf(0.32f) }
+    fun replaySong() {
+        if (fullOk == true) clip.playFull(songStart.toLong(), songVolume, songLen)
+        else preview?.let { clip.playPreview(it, songStart.toLong(), songVolume) }
+    }
 
     // capture / pick
     val captureFile = remember { File(context.cacheDir, "story_capture").apply { mkdirs() } }
@@ -371,7 +453,13 @@ fun NewStoryScreen(initial: SongRef?) {
         dzId = runCatching { VibesGraph.deezer.deezerId(s) }.getOrNull()
         preview = runCatching { VibesGraph.deezer.freshPreview(dzId, s) }.getOrNull()
         bpm = dzId?.let { runCatching { VibesGraph.deezer.bpm(it) }.getOrNull() } ?: 0f
-        preview?.let { clip.load(it); clip.playFrom(songStart.toLong(), songVolume) }
+        lyricsOn = false; lyricLines = null
+        fullOk = null; songStart = 0f
+        // the preview starts straight away; the full song takes over as soon as it is ready
+        preview?.let { clip.playPreview(it, 0, songVolume) }
+        val ok = clip.loadFull(s, dzId)
+        fullOk = ok
+        if (ok) { fullLen = clip.durationMs; clip.playFull(0, songVolume, songLen) }
     }
     LaunchedEffect(songVolume) { clip.setVolume(songVolume) }
 
@@ -431,6 +519,9 @@ fun NewStoryScreen(initial: SongRef?) {
                     onMove = { i, x, y -> update { it.copy(texts = it.texts.toMutableList().also { l -> l[i] = l[i].copy(x = x, y = y) }) } },
                     onTap = { i -> draft = e.texts[i]; editingText = i; tool = Tool.TEXT })
             }
+            val lines = lyricLines
+            if (lyricsOn && fullOk == true && lines != null)
+                StoryLyricsLayer(lines, { clip.position() }, lyricsAnim, lyricsColor, lyricsY, onMoveY = { lyricsY = it })
             song?.let { SongSticker(it, bpm, "edit${it.key}", false) }
             // first-time hint
             androidx.compose.animation.AnimatedVisibility(tip && s != null, Modifier.align(Alignment.TopCenter).padding(top = 64.dp),
@@ -460,7 +551,9 @@ fun NewStoryScreen(initial: SongRef?) {
         Column(Modifier.align(Alignment.BottomCenter).fillMaxWidth().navigationBarsPadding().imePadding()) {
             AnimatedContent(tool, transitionSpec = { (slideInVertically { it / 2 } + fadeIn()) togetherWith (slideOutVertically { it / 2 } + fadeOut()) }, label = "panel") { t ->
                 if (t != Tool.NONE) Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(topStart = 22.dp, topEnd = 22.dp))
-                    .background(Color(0xF0121016)).padding(horizontal = 16.dp, vertical = 12.dp)) {
+                    .background(Color(0xF0121016)).heightIn(max = 420.dp)
+                    .verticalScroll(rememberScrollState())
+                    .padding(horizontal = 16.dp, vertical = 12.dp)) {
                     // panel header: what this tool does + done
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         Text(when (t) {
@@ -496,8 +589,27 @@ fun NewStoryScreen(initial: SongRef?) {
                                 }
                                 Text("Cambia", color = Color.White, style = MaterialTheme.typography.labelLarge)
                             }
-                            StudioSlider("Da che punto parte", fmtTime(songStart.toLong()), songStart, 0f, 25_000f,
-                                onChange = { songStart = it }, onDone = { clip.playFrom(songStart.toLong(), songVolume) })
+                            if (song != null) StorySongControls(
+                                fullOk = fullOk, fullLen = fullLen, start = songStart, songLen = songLen,
+                                onStart = { songStart = it }, onLen = { songLen = it; replaySong() }, onDone = { replaySong() },
+                                lyricsOn = lyricsOn, lyricsLoading = lyricsLoading, anim = lyricsAnim, color = lyricsColor,
+                                onLyrics = { on ->
+                                    if (!on) lyricsOn = false
+                                    else if (lyricLines != null) lyricsOn = true
+                                    else song?.let { sg ->
+                                        lyricsLoading = true
+                                        scope.launch {
+                                            val l = runCatching { loadKaraokeLines(app, sg) }.getOrNull()
+                                                ?.map { StoryLyric(it.text, it.start, it.end) }
+                                            lyricsLoading = false
+                                            if (l.isNullOrEmpty()) nav.toast("Testo sincronizzato non disponibile per questo brano")
+                                            else { lyricLines = l; lyricsOn = true }
+                                        }
+                                    }
+                                },
+                                onAnim = { lyricsAnim = it }, onColor = { lyricsColor = it },
+                                lineAt = { t -> lyricLines?.let { ls -> ls.getOrNull(lyricIndexAt(ls, t))?.text } },
+                            )
                             if (s == null) {
                                 Text("Sfondo", color = Color.White, style = MaterialTheme.typography.labelLarge, modifier = Modifier.padding(top = 6.dp))
                                 LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp), contentPadding = PaddingValues(vertical = 6.dp)) {
@@ -594,7 +706,17 @@ fun NewStoryScreen(initial: SongRef?) {
                                 StoryMedia(e.type, url, e.durationMs, e.trimStartMs, e.volume, e.zoom, e.offX, e.offY, e.texts)
                             }
                             posting = "Pubblico…"
-                            app.social.postStory(sng, "", StoryStyle(top, bottom, preview, dzId, songStart.toLong(), songVolume, bpm), media)
+                            val full = fullOk == true
+                            val start = songStart.toLong()
+                            // lyrics: only the lines of the chosen part (they repeat with it)
+                            val lyr = if (full && lyricsOn) lyricLines.orEmpty().filter { it.end > start && it.start < start + songLen } else emptyList()
+                            app.social.postStory(sng, "", StoryStyle(
+                                top, bottom, preview, dzId,
+                                // older app versions only know the preview: they play it from its start
+                                songStartMs = if (full) 0 else start, songVolume = songVolume, bpm = bpm,
+                                fullStartMs = if (full) start else null, songLengthMs = songLen,
+                                lyrics = lyr, lyricsAnim = lyricsAnim, lyricsColor = lyricsColor, lyricsY = lyricsY,
+                            ), media)
                         }.onSuccess { nav.toast("Storia pubblicata ✨"); nav.back() }
                             .onFailure { nav.toast(it.message ?: "Non sono riuscito a pubblicarla") }
                         posting = null
@@ -671,5 +793,61 @@ private fun StudioSlider(title: String, label: String, value: Float, min: Float,
         }
         Slider(value.coerceIn(min, max), onChange, valueRange = min..max, onValueChangeFinished = onDone,
             colors = SliderDefaults.colors(thumbColor = Color.White, activeTrackColor = Color.White, inactiveTrackColor = Color.White.copy(alpha = 0.3f)))
+    }
+}
+
+/**
+ * Music panel of the story editor: where the song starts (anywhere in the full track when it can be
+ * streamed, otherwise inside the 30 s preview), how long the part lasts, and the synced lyrics.
+ */
+@Composable
+private fun StorySongControls(
+    fullOk: Boolean?, fullLen: Long, start: Float, songLen: Long,
+    onStart: (Float) -> Unit, onLen: (Long) -> Unit, onDone: () -> Unit,
+    lyricsOn: Boolean, lyricsLoading: Boolean, anim: String, color: String,
+    onLyrics: (Boolean) -> Unit, onAnim: (String) -> Unit, onColor: (String) -> Unit,
+    lineAt: (Long) -> String?,
+) {
+    val full = fullOk == true
+    val max = if (full && fullLen > 0) (fullLen - 5_000).coerceAtLeast(1_000).toFloat() else 25_000f
+    val small = MaterialTheme.typography.bodySmall
+    StudioSlider("Da che punto parte", fmtTime(start.toLong()) + if (full && fullLen > 0) " / ${fmtTime(fullLen)}" else "",
+        start, 0f, max, onChange = onStart, onDone = onDone)
+    if (full) {
+        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+            Pill("−5 s", false, { onStart((start - 5_000f).coerceAtLeast(0f)); onDone() })
+            Pill("+5 s", false, { onStart((start + 5_000f).coerceAtMost(max)); onDone() })
+            Spacer(Modifier.weight(1f))
+            listOf(15_000L, 30_000L, 60_000L).forEach { l -> Pill("${l / 1000} s", songLen == l, { onLen(l) }) }
+        }
+        lineAt(start.toLong())?.let {
+            Text("«$it»", color = Color.White.copy(alpha = 0.75f), style = small, maxLines = 1, overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.padding(top = 4.dp))
+        }
+    } else Text(
+        if (fullOk == null) "Carico la canzone intera…" else "Solo l'anteprima di 30 secondi: collega Deezer per scegliere qualsiasi punto della canzone.",
+        color = Color.White.copy(alpha = 0.6f), style = small, modifier = Modifier.padding(top = 2.dp)
+    )
+    Row(Modifier.fillMaxWidth().padding(top = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+        Column(Modifier.weight(1f)) {
+            Text("Testo della canzone", color = Color.White, style = MaterialTheme.typography.labelLarge)
+            Text(if (full) "Le parole compaiono a tempo con la musica" else "Serve la canzone intera (Deezer collegato)",
+                color = Color.White.copy(alpha = 0.6f), style = small)
+        }
+        if (lyricsLoading) androidx.compose.material3.CircularProgressIndicator(Modifier.size(24.dp), color = Color.White, strokeWidth = 2.dp)
+        else androidx.compose.material3.Switch(lyricsOn && full, onLyrics, enabled = full)
+    }
+    if (lyricsOn && full) {
+        Text("Animazione", color = Color.White.copy(alpha = 0.8f), style = MaterialTheme.typography.labelMedium, modifier = Modifier.padding(top = 6.dp))
+        LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp), contentPadding = PaddingValues(vertical = 6.dp)) {
+            itemsIndexed(lyricAnims) { _, (k, l) -> Pill(l, anim == k, { onAnim(k) }) }
+        }
+        LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp), contentPadding = PaddingValues(vertical = 4.dp)) {
+            itemsIndexed(textColors) { _, c ->
+                Box(Modifier.size(30.dp).clip(CircleShape).background(parseColor(c))
+                    .border(if (color == c) 3.dp else 1.dp, Color.White, CircleShape).clickable { onColor(c) })
+            }
+        }
+        Text("Trascina il testo sulla storia per spostarlo.", color = Color.White.copy(alpha = 0.6f), style = small)
     }
 }

@@ -216,7 +216,26 @@ data class StoryStyle(
     val songStartMs: Long = 0,
     val songVolume: Float = 1f,
     val bpm: Float = 0f,
+    /**
+     * Where the story starts in the FULL song (ms), chosen anywhere in the track. Null = older story
+     * (only [songStartMs] in the preview). Kept apart from [songStartMs] so older app versions still
+     * play the preview from its start instead of seeking past its end.
+     */
+    val fullStartMs: Long? = null,
+    /** How long the chosen part lasts before it loops (ms). */
+    val songLengthMs: Long = 15_000,
+    /** Synced lyric lines of the chosen part (song time, ms); empty = lyrics off. */
+    val lyrics: List<StoryLyric> = emptyList(),
+    /** karaoke | pop | typewriter | fade | bounce | glow */
+    val lyricsAnim: String = "karaoke",
+    val lyricsColor: String = "#FFFFFF",
+    /** Vertical position of the lyrics, 0..1 of the screen. */
+    val lyricsY: Float = 0.32f,
 )
+
+/** One line of the lyrics shown on a story. */
+@Serializable
+data class StoryLyric(val text: String, val start: Long, val end: Long)
 
 /** Text placed on a story slide. x/y are 0..1 of the screen; size in sp. */
 @Serializable

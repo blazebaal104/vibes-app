@@ -82,6 +82,8 @@ import dev.brahmkshatriya.echo.vibes.backend.SongRef
 import dev.brahmkshatriya.echo.vibes.backend.Story
 import dev.brahmkshatriya.echo.vibes.backend.StoryStyle
 import dev.brahmkshatriya.echo.vibes.games.ClipPlayer
+import dev.brahmkshatriya.echo.vibes.music.StoryAudio
+import androidx.compose.runtime.key
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import java.time.Duration
@@ -202,8 +204,12 @@ fun StoryViewerScreen(startUserId: String) {
     var reply by remember { mutableStateOf("") }
     var viewers by remember { mutableStateOf<List<Profile>?>(null) }
     var confirmDelete by remember { mutableStateOf(false) }
-    val clip = remember { ClipPlayer(context) }
+    val clip = remember { StoryAudio(context, app.engine) }
     DisposableEffect(Unit) { app.engine.pause(); onDispose { clip.release() } }
+    // the story waits (briefly) for its song, so the chosen part and the lyrics start together
+    var songReady by remember { mutableStateOf(false) }
+    // song time when the full song can't be streamed (preview): advances with the story
+    val clock = remember { StoryClock() }
 
     if (group == null || group.stories.isEmpty()) { LaunchedEffect(Unit) { nav.back() }; return }
     val story = group.stories[storyIndex.coerceIn(0, group.stories.lastIndex)]
@@ -232,15 +238,27 @@ fun StoryViewerScreen(startUserId: String) {
     LaunchedEffect(story.id) {
         if (!mine) scope.launch { app.social.markStorySeen(story.id) }
         clip.stop()
-        val url = runCatching { VibesGraph.deezer.freshPreview(story.style.dz, story.song) }.getOrNull() ?: story.style.preview
-        url?.let { clip.load(it); clip.playFrom(story.style.songStartMs, story.style.songVolume) }
+        songReady = false
+        val st = story.style
+        // full song from the part the author chose (anywhere in the track), when this listener can
+        // stream it; otherwise the preview (older stories: from songStartMs inside it)
+        val fullStart = st.fullStartMs
+        val full = fullStart != null && (kotlinx.coroutines.withTimeoutOrNull(7_000) { clip.loadFull(story.song, st.dz) } ?: false)
+        if (full) clip.playFull(fullStart!!, st.songVolume, st.songLengthMs)
+        else {
+            val url = runCatching { VibesGraph.deezer.freshPreview(st.dz, story.song) }.getOrNull() ?: st.preview
+            url?.let { clip.playPreview(it, if (fullStart != null) 0 else st.songStartMs, st.songVolume) }
+        }
+        clock.reset(fullStart ?: 0, st.songLengthMs)
+        if (paused) { clip.pause(); clock.pause() }
+        songReady = true
     }
-    LaunchedEffect(paused) { if (paused) clip.stop() else clip.resume() }
+    LaunchedEffect(paused) { if (paused) { clip.pause(); clock.pause() } else { clip.resume(); clock.resume() } }
 
     val progress = remember { Animatable(0f) }
     LaunchedEffect(story.id, slide) { progress.snapTo(0f) }
-    LaunchedEffect(story.id, slide, paused) {
-        if (paused) { progress.stop(); return@LaunchedEffect }
+    LaunchedEffect(story.id, slide, paused, songReady) {
+        if (paused || !songReady) { progress.stop(); return@LaunchedEffect }
         progress.animateTo(1f, tween(((1f - progress.value) * segMs).toInt(), easing = LinearEasing))
         next()
     }
@@ -268,6 +286,11 @@ fun StoryViewerScreen(startUserId: String) {
             if (story.caption.isNotBlank()) Text(story.caption, fontSize = 22.sp, fontWeight = FontWeight.Bold, color = Color.White,
                 textAlign = TextAlign.Center, modifier = Modifier.padding(top = 360.dp).clip(RoundedCornerShape(10.dp))
                     .background(Color.Black.copy(alpha = 0.35f)).padding(horizontal = 14.dp, vertical = 8.dp))
+        }
+        // synced lyrics of the chosen part (real song position, or the story clock with the preview)
+        if (story.style.lyrics.isNotEmpty() && story.style.fullStartMs != null) key(story.id) {
+            StoryLyricsLayer(story.style.lyrics, { if (clip.usingFull) clip.position() else clock.now() },
+                story.style.lyricsAnim, story.style.lyricsColor, story.style.lyricsY)
         }
         // the song: big in the middle, then it shrinks to the bottom-right corner and breathes on the beat
         SongSticker(story.song, story.style.bpm, story.id, paused)
@@ -695,4 +718,16 @@ private fun PickRow(s: SongRef, onClick: () -> Unit) {
             Text(s.artist, style = MaterialTheme.typography.bodySmall, maxLines = 1, color = MaterialTheme.colorScheme.onSurfaceVariant)
         }
     }
+}
+
+/** Song time for the lyrics when only the preview plays: starts at the chosen point, loops with it. */
+private class StoryClock {
+    private var start = 0L
+    private var loop = 15_000L
+    private var acc = 0L
+    private var since: Long? = null
+    fun reset(startMs: Long, loopMs: Long) { start = startMs; loop = loopMs.coerceAtLeast(5_000); acc = 0; since = System.currentTimeMillis() }
+    fun pause() { since?.let { acc += System.currentTimeMillis() - it }; since = null }
+    fun resume() { if (since == null) since = System.currentTimeMillis() }
+    fun now(): Long = start + (acc + (since?.let { System.currentTimeMillis() - it } ?: 0L)) % loop
 }
