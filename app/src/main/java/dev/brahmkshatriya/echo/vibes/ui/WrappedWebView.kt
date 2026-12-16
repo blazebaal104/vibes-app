@@ -4,7 +4,13 @@ import android.annotation.SuppressLint
 import android.content.Context
 import android.content.Intent
 import android.graphics.Color
+import android.os.Build
 import android.os.Bundle
+import android.os.VibrationEffect
+import android.os.Vibrator
+import android.os.VibratorManager
+import android.util.Base64
+import android.view.HapticFeedbackConstants
 import android.view.View
 import android.webkit.ConsoleMessage
 import android.webkit.JavascriptInterface
@@ -26,8 +32,18 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
+import androidx.core.content.FileProvider
 import androidx.core.view.ViewCompat
 import androidx.core.view.WindowInsetsCompat
+import dev.brahmkshatriya.echo.vibes.music.WrappedWeb
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import org.json.JSONObject
+import java.io.File
 import java.util.concurrent.atomic.AtomicInteger
 
 /*
@@ -66,6 +82,7 @@ class WrappedActivity : ComponentActivity() {
     }
 
     private var web: WebView? = null
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main)
 
     override fun onCreate(savedInstanceState: Bundle?) {
         enableEdgeToEdge()
@@ -85,8 +102,67 @@ class WrappedActivity : ComponentActivity() {
             "share" -> runCatching {
                 startActivity(Intent.createChooser(Intent(Intent.ACTION_SEND).setType("text/plain").putExtra(Intent.EXTRA_TEXT, arg), "Condividi il tuo Wrapped"))
             }
+            // the film wants this music video inside itself: resolve a direct stream (no YouTube
+            // iframe/chrome) and hand it back; "" tells the page to fall back to cover + preview
+            "video" -> scope.launch {
+                val url = runCatching { WrappedWeb.resolveVideoStream(arg) }.getOrNull().orEmpty()
+                web?.evaluateJavascript(
+                    "window.vibesVideo&&window.vibesVideo(${JSONObject.quote(arg)},${JSONObject.quote(url)})", null,
+                )
+            }
+            "haptic" -> haptic(arg)
+            "shareImage" -> shareImage(arg)
             "chat", "friends" -> { onAction?.invoke(name, arg); finish() }
             else -> onAction?.invoke(name, arg)
+        }
+    }
+
+    /** tap = a tick under the finger, reveal = a soft double pulse, shatter = a short rattle. */
+    private fun haptic(kind: String) {
+        runCatching {
+            // a tap is ordinary touch feedback (respects the system setting); the two big
+            // moments get their own vibration patterns below
+            if (kind == "tap") {
+                web?.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
+                return
+            }
+            val vibrator = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                (getSystemService(VibratorManager::class.java))?.defaultVibrator
+            } else {
+                @Suppress("DEPRECATION") getSystemService(Vibrator::class.java)
+            } ?: return
+            if (!vibrator.hasVibrator()) return
+            val (timings, amplitudes) = when (kind) {
+                "reveal" -> longArrayOf(0, 18, 70, 28) to intArrayOf(0, 90, 0, 160)
+                "shatter" -> longArrayOf(0, 25, 35, 25, 35, 45) to intArrayOf(0, 200, 0, 160, 0, 255)
+                else -> longArrayOf(0, 12) to intArrayOf(0, 70)
+            }
+            vibrator.vibrate(VibrationEffect.createWaveform(timings, amplitudes, -1))
+        }
+    }
+
+    /** The signature card, rendered by the film as a PNG data url: share it as a real image. */
+    private fun shareImage(dataUrl: String) {
+        scope.launch {
+            val uri = withContext(Dispatchers.IO) {
+                runCatching {
+                    val b64 = dataUrl.substringAfter("base64,", dataUrl).trim()
+                    require(b64.length in 100..16_000_000) { "shareImage: bad size" }
+                    val bytes = Base64.decode(b64, Base64.DEFAULT)
+                    require(bytes.size > 100 && bytes[0] == 0x89.toByte() && bytes[1] == 'P'.code.toByte()) { "shareImage: not a png" }
+                    val dir = File(cacheDir, "wrapped_share").apply { mkdirs() }
+                    dir.listFiles()?.forEach { it.delete() }   // only the latest card is kept
+                    val file = File(dir, "vibes-wrapped.png")
+                    file.writeBytes(bytes)
+                    FileProvider.getUriForFile(this@WrappedActivity, "$packageName.provider", file)
+                }.getOrNull()
+            } ?: return@launch
+            runCatching {
+                val send = Intent(Intent.ACTION_SEND).setType("image/png")
+                    .putExtra(Intent.EXTRA_STREAM, uri)
+                    .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                startActivity(Intent.createChooser(send, "Condividi il tuo Wrapped"))
+            }
         }
     }
 
@@ -98,6 +174,7 @@ class WrappedActivity : ComponentActivity() {
     override fun onResume() { super.onResume(); web?.onResume() }
 
     override fun onDestroy() {
+        scope.cancel()
         web?.run { stopLoading(); loadUrl("about:blank"); removeJavascriptInterface("VibesBridge"); destroy() }
         web = null
         if (current === this) current = null

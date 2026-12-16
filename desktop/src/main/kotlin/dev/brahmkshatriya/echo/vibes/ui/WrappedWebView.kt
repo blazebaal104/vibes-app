@@ -19,12 +19,15 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import dev.brahmkshatriya.echo.vibes.music.WrappedWeb
+import kotlinx.coroutines.runBlocking
 import java.io.BufferedOutputStream
 import java.io.File
 import java.net.InetAddress
 import java.net.ServerSocket
 import java.net.Socket
 import java.net.URLDecoder
+import java.util.Base64
 import javax.swing.SwingUtilities
 import kotlin.concurrent.thread
 
@@ -49,10 +52,28 @@ private class WrappedServer(private val payload: String, private val onAct: (Str
     }
 
     private fun serve(c: Socket) {
-        c.soTimeout = 15_000
-        val input = c.getInputStream().bufferedReader(Charsets.ISO_8859_1)
+        c.soTimeout = 20_000
+        val raw = c.getInputStream()
+        val input = raw.bufferedReader(Charsets.ISO_8859_1)
         val line = input.readLine() ?: return
-        while (true) { val h = input.readLine() ?: break; if (h.isEmpty()) break }
+        var contentLength = 0
+        while (true) {
+            val h = input.readLine() ?: break
+            if (h.isEmpty()) break
+            if (h.startsWith("Content-Length:", ignoreCase = true))
+                contentLength = h.substringAfter(':').trim().toIntOrNull()?.coerceIn(0, 16_000_000) ?: 0
+        }
+        // a POST body (the signature card's PNG data url is far too big for a query string)
+        val bodyText = if (contentLength > 0) {
+            val buf = CharArray(contentLength)
+            var read = 0
+            while (read < contentLength) {
+                val n = input.read(buf, read, contentLength - read)
+                if (n < 0) break
+                read += n
+            }
+            String(buf, 0, read)
+        } else ""
         val target = line.split(' ').getOrNull(1) ?: "/"
         val path = target.substringBefore('?')
         val query = target.substringAfter('?', "").split('&').filter { '=' in it }
@@ -62,9 +83,25 @@ private class WrappedServer(private val payload: String, private val onAct: (Str
             out.write(("HTTP/1.1 $code OK\r\nContent-Type: $type\r\nContent-Length: ${body.size}\r\nCache-Control: no-store\r\nConnection: close\r\n\r\n").toByteArray())
             out.write(body); out.flush()
         }
+        // the film's music video, resolved to a direct stream like on the phone; there is no
+        // native->page push channel in a browser window, so the url comes back as the reply body
+        // (the page's desktop shim reads it and calls window.vibesVideo itself). "" = no video.
+        fun video(id: String) {
+            val url = runCatching { runBlocking { WrappedWeb.resolveVideoStream(id) } }.getOrNull().orEmpty()
+            reply(200, "text/plain; charset=utf-8", url.toByteArray())
+        }
         when {
             path == "/data.json" -> reply(200, "application/json; charset=utf-8", payload.toByteArray())
-            path == "/act" -> { val n = query["n"].orEmpty(); val a = query["a"].orEmpty(); SwingUtilities.invokeLater { onAct(n, a) }; reply(200, "text/plain", "ok".toByteArray()) }
+            path == "/video" -> video(query["id"].orEmpty())
+            path == "/act" -> {
+                val n = query["n"].orEmpty(); val a = query["a"].orEmpty()
+                when (n) {
+                    "video" -> video(a)
+                    "haptic" -> reply(200, "text/plain", "ok".toByteArray())   // a PC does not buzz
+                    "shareImage" -> { saveCard(bodyText.ifBlank { a }); reply(200, "text/plain", "ok".toByteArray()) }
+                    else -> { SwingUtilities.invokeLater { onAct(n, a) }; reply(200, "text/plain", "ok".toByteArray()) }
+                }
+            }
             path.startsWith("/wrapped/") && ".." !in path -> {
                 val bytes = javaClass.classLoader.getResourceAsStream(path.removePrefix("/"))?.use { it.readBytes() }
                 if (bytes == null) reply(404, "text/plain", "not found".toByteArray())
@@ -73,6 +110,21 @@ private class WrappedServer(private val payload: String, private val onAct: (Str
                 }, bytes)
             }
             else -> reply(404, "text/plain", "not found".toByteArray())
+        }
+    }
+
+    /** The signature card as a PNG in Pictures (opened, so it can be shared from there). */
+    private fun saveCard(dataUrl: String) {
+        runCatching {
+            val b64 = dataUrl.substringAfter("base64,", dataUrl).trim()
+            require(b64.length in 100..16_000_000)
+            val bytes = Base64.getDecoder().decode(b64)
+            require(bytes.size > 100 && bytes[0] == 0x89.toByte() && bytes[1] == 'P'.code.toByte())
+            val pictures = File(System.getProperty("user.home"), "Pictures").takeIf { it.isDirectory }
+                ?: File(System.getProperty("user.home"))
+            val file = File(pictures, "Vibes Wrapped.png")
+            file.writeBytes(bytes)
+            runCatching { java.awt.Desktop.getDesktop().open(file) }
         }
     }
 
