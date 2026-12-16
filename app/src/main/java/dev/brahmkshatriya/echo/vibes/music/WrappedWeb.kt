@@ -353,7 +353,7 @@ object WrappedWeb {
             }
             found
         }
-        if (url == null) failedUntil[id] = System.currentTimeMillis() + 120_000
+        if (url == null) failedUntil[id] = System.currentTimeMillis() + 20_000   // short: the page retries, a transient bot-wall must not stick
         return url
     }
 
@@ -366,20 +366,20 @@ object WrappedWeb {
     // YouTube tightens these over time, hence several, tried in order; all failing = no video.
     private val ytClients = listOf(
         YtClient(
+            "IOS", "20.10.4", "5",
+            "com.google.ios.youtube/20.10.4 (iPhone16,2; U; CPU iOS 18_3_2 like Mac OS X;)",
+            mapOf(
+                "deviceMake" to JsonPrimitive("Apple"), "deviceModel" to JsonPrimitive("iPhone16,2"),
+                "osName" to JsonPrimitive("iOS"), "osVersion" to JsonPrimitive("18.3.2.22D82"),
+            ),
+        ),
+        YtClient(
             "ANDROID_VR", "1.65.10", "28",
             "com.google.android.apps.youtube.vr.oculus/1.65.10 (Linux; U; Android 12L; Quest 3) gzip",
             mapOf(
                 "deviceMake" to JsonPrimitive("Oculus"), "deviceModel" to JsonPrimitive("Quest 3"),
                 "osName" to JsonPrimitive("Android"), "osVersion" to JsonPrimitive("12L"),
                 "androidSdkVersion" to JsonPrimitive(32),
-            ),
-        ),
-        YtClient(
-            "IOS", "20.10.4", "5",
-            "com.google.ios.youtube/20.10.4 (iPhone16,2; U; CPU iOS 18_3_2 like Mac OS X;)",
-            mapOf(
-                "deviceMake" to JsonPrimitive("Apple"), "deviceModel" to JsonPrimitive("iPhone16,2"),
-                "osName" to JsonPrimitive("iOS"), "osVersion" to JsonPrimitive("18.3.2.22D82"),
             ),
         ),
         YtClient(
@@ -431,6 +431,9 @@ object WrappedWeb {
         if (status != "OK") return null   // LOGIN_REQUIRED / UNPLAYABLE / …: try the next client
         val streaming = root["streamingData"] as? JsonObject ?: return null
         val formats = (streaming["formats"] as? JsonArray).orEmpty().mapNotNull { it as? JsonObject }
+        // iOS answers OK but adaptive-only (separate audio/video, plain urls): a video-only
+        // stream still plays in the film's <video>, with the song preview as its audio.
+        val adaptive = (streaming["adaptiveFormats"] as? JsonArray).orEmpty().mapNotNull { it as? JsonObject }
 
         data class Cand(val url: String, val height: Int, val bitrate: Int, val mp4: Boolean)
         val cands = formats.mapNotNull { f ->
@@ -443,15 +446,30 @@ object WrappedWeb {
                 ?: 0
             Cand(url, height, f["bitrate"]?.jsonPrimitive?.intOrNull ?: 0, mime.startsWith("video/mp4"))
         }
-        val pick = cands.filter { it.mp4 && it.height in 1..720 }.maxWithOrNull(compareBy({ it.height }, { it.bitrate }))
+        val muxed = cands.filter { it.mp4 && it.height in 1..720 }.maxWithOrNull(compareBy({ it.height }, { it.bitrate }))
             ?: cands.filter { it.height in 1..720 }.maxWithOrNull(compareBy({ it.height }, { it.bitrate }))
             ?: cands.filter { it.mp4 }.minByOrNull { it.height }
-            ?: return null
+        val pick: Cand
+        val prefix: String
+        if (muxed != null) { pick = muxed; prefix = "" } else {
+            // avc1 mp4 only: the one codec every Android WebView decodes; ≤720p, prefer 480–720
+            val vOnly = adaptive.mapNotNull { f ->
+                val url = f["url"]?.jsonPrimitive?.contentOrNull?.takeIf { it.startsWith("http") } ?: return@mapNotNull null
+                val mime = f["mimeType"]?.jsonPrimitive?.contentOrNull.orEmpty()
+                if (!mime.startsWith("video/mp4") || !mime.contains("avc1")) return@mapNotNull null
+                val height = f["height"]?.jsonPrimitive?.intOrNull ?: return@mapNotNull null
+                Cand(url, height, f["bitrate"]?.jsonPrimitive?.intOrNull ?: 0, true)
+            }.filter { it.height in 240..720 }
+            pick = vOnly.filter { it.height >= 480 }.minWithOrNull(compareBy({ it.height }, { it.bitrate }))
+                ?: vOnly.maxWithOrNull(compareBy({ it.height }, { it.bitrate }))
+                ?: return null
+            prefix = "vonly:"
+        }
 
         val expiresIn = streaming["expiresInSeconds"]?.jsonPrimitive?.contentOrNull?.toLongOrNull() ?: 10_800
         val ttlMs = ((expiresIn - 120).coerceIn(60, 5 * 3_600)).times(1000)
-        streamCache[id] = Cached(pick.url, System.currentTimeMillis() + ttlMs)
+        streamCache[id] = Cached(prefix + pick.url, System.currentTimeMillis() + ttlMs)
         persistCache()
-        return pick.url
+        return prefix + pick.url
     }
 }

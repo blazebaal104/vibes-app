@@ -239,9 +239,12 @@ private fun filmView(context: Context, payload: String, act: (String, String) ->
             override fun onLayoutChange(v: View, l: Int, t: Int, r: Int, b: Int, oldL: Int, oldT: Int, oldR: Int, oldB: Int) {
                 if (r - l <= 0 || b - t <= 0) return
                 removeOnLayoutChangeListener(this)
-                val top = ViewCompat.getRootWindowInsets(v)?.getInsets(WindowInsetsCompat.Type.statusBars())?.top ?: 0
+                val insets = ViewCompat.getRootWindowInsets(v)
+                val top = insets?.getInsets(WindowInsetsCompat.Type.statusBars())?.top ?: 0
+                val bottom = insets?.getInsets(WindowInsetsCompat.Type.navigationBars())?.bottom ?: 0
                 val safeTop = top / resources.displayMetrics.density
-                post { loadUrl(ORIGIN + "wrapped/index.html?data=data.json&top=$safeTop") }
+                val safeBottom = bottom / resources.displayMetrics.density
+                post { loadUrl(ORIGIN + "wrapped/index.html?data=data.json&top=$safeTop&bottom=$safeBottom") }
             }
         })
     }
