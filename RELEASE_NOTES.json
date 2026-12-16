@@ -1,6 +1,8 @@
 {
-  "title": "Miglioramenti di prestazioni e stabilità",
+  "title": "Coda e playlist sistemate",
   "notes": [
-    "Miglioramenti di prestazioni e stabilità"
+    "Il tasto per eliminare una playlist è tornato: ora sta nel menu ⋮ della playlist, insieme a Modifica e Cambia copertina",
+    "\"Aggiungi alla coda\" ora funziona come ci si aspetta: il brano parte subito dopo quello che stai ascoltando (prima del resto della playlist o della radio), nell'ordine in cui li aggiungi",
+    "Meno salti: se un brano non è disponibile su Deezer, Vibes prova a suonare lo stesso brano da un'altra uscita (singolo, album, riedizione) invece di saltarlo"
   ]
 }

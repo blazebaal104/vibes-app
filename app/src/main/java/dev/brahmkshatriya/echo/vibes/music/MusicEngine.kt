@@ -258,14 +258,16 @@ class MusicEngine(
     fun play(song: SongRef) = play(song.ext, listOf(song.toTrack()))
 
     /**
-     * "Riproduci dopo" ([next] = right after the current song) / "Aggiungi alla coda" (at the end)
+     * "Riproduci dopo" ([next] = right after the current song) / "Aggiungi alla coda" (after the
+     * current song and the songs already queued by hand, before the rest of the playlist/radio)
      * for one song or a whole playlist. Nothing playing: the songs simply start.
      * Returns the message to show.
      */
     fun enqueue(songs: List<SongRef>, next: Boolean): String? {
         if (songs.isEmpty()) return null
         if (currentKey() == null) { playAll(songs); return null }
-        if (songs.any { it.ext == DEEZER } && !DeezerAuth.canPlay()) return null
+        // songs published on Vibes ("vup:") don't need a Deezer account (same rule as playAll)
+        if (songs.any { it.ext == DEEZER && !VibesUploads.isUpload(it.id) } && !DeezerAuth.canPlay()) return null
         // songs from different sources go in as consecutive blocks; when inserting "next", the blocks
         // are added in reverse so they end up in the original order
         val groups = songs.groupBy { it.ext }.entries.toList()

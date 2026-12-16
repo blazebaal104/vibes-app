@@ -7,6 +7,7 @@ import dev.brahmkshatriya.echo.common.models.Streamable.Source.Companion.toSourc
 import dev.brahmkshatriya.echo.common.models.Track
 import dev.brahmkshatriya.echo.extension.AudioStreamProvider
 import dev.brahmkshatriya.echo.extension.DeezerApi
+import dev.brahmkshatriya.echo.extension.arrOrNull
 import dev.brahmkshatriya.echo.extension.objOrNull
 import dev.brahmkshatriya.echo.extension.requireObj
 import dev.brahmkshatriya.echo.extension.DeezerExtension
@@ -567,7 +568,9 @@ class DeezerTrackClient(private val deezerExtension: DeezerExtension, private va
             // NOTE the rootCause of this is lastError's OWN deepest node, not this message - which is
             // why onPlayerError's isRetryExhausted check, which reads rootCause.message, is left alone
             // here rather than quietly re-pointed.
-            resolved ?: throw MediaUnavailableException(
+            // Vibes: before giving up (the song would be skipped), look for the same song on another
+            // Deezer release (single vs album, re-release...) and play that one instead.
+            resolved ?: substituteBySearch(trackId, quality, streamable.extras) ?: throw MediaUnavailableException(
                 "Track not available after retries: $trackId", lastError
             )
         } else {
@@ -753,7 +756,10 @@ class DeezerTrackClient(private val deezerExtension: DeezerExtension, private va
                     title = "MP3",
                     extras = mapOf(
                         "TRACK_TOKEN" to track.extras["TRACK_TOKEN"].orEmpty(),
-                        "FALLBACK_ID" to track.extras["FALLBACK_ID"].orEmpty()
+                        "FALLBACK_ID" to track.extras["FALLBACK_ID"].orEmpty(),
+                        SUB_TITLE to track.title,
+                        SUB_ARTIST to track.artists.firstOrNull()?.name.orEmpty(),
+                        SUB_DURATION to (track.duration ?: 0L).toString(),
                     )
                 )
             )
@@ -777,7 +783,10 @@ class DeezerTrackClient(private val deezerExtension: DeezerExtension, private va
                     title = qualityTitle,
                     extras = mapOf(
                         "TRACK_TOKEN" to track.extras["TRACK_TOKEN"].orEmpty(),
-                        "FALLBACK_ID" to track.extras["FALLBACK_ID"].orEmpty()
+                        "FALLBACK_ID" to track.extras["FALLBACK_ID"].orEmpty(),
+                        SUB_TITLE to track.title,
+                        SUB_ARTIST to track.artists.firstOrNull()?.name.orEmpty(),
+                        SUB_DURATION to (track.duration ?: 0L).toString(),
                     )
                 )
             }
@@ -788,6 +797,61 @@ class DeezerTrackClient(private val deezerExtension: DeezerExtension, private va
     }
 
     private val placeholderPrefix = "dzp:"
+
+    /**
+     * Vibes: the track is not streamable for this account (every quality, its FALLBACK and a fresh
+     * token all refused). Searches Deezer for the same title + main artist and tries up to 3 other
+     * releases of it. Returns null when nothing plays, so the caller keeps its usual error and skip.
+     * Live / remix / acoustic... versions are only accepted when the original title says so too.
+     */
+    private suspend fun substituteBySearch(trackId: String, quality: String, extras: Map<String, String>): Streamable? {
+        val title = extras[SUB_TITLE]?.takeIf { it.isNotBlank() } ?: return null
+        val artist = extras[SUB_ARTIST].orEmpty()
+        val duration = extras[SUB_DURATION]?.toLongOrNull()?.takeIf { it > 0 }
+        val fallbackId = extras["FALLBACK_ID"].orEmpty()
+        return try {
+            val data = api.search("$artist $title".trim())["results"].objOrNull()
+                ?.get("TRACK").objOrNull()?.get("data").arrOrNull() ?: return null
+            val wantedFull = normTitle(title, keepBrackets = true)
+            val wanted = normTitle(title, keepBrackets = false)
+            val wantedArtist = normTitle(artist, keepBrackets = true)
+            val originalIsVariant = VARIANT.containsMatchIn(title)
+            val candidates = data.mapNotNull { it.objOrNull() }
+                .mapNotNull { o -> runCatching { parser.run { o.toTrack() } }.getOrNull() }
+                .filter { it.id.isNotBlank() && it.id != trackId && it.id != fallbackId }
+                .filter { wantedArtist.isEmpty() || it.artists.any { a -> normTitle(a.name, true) == wantedArtist } }
+                .filter { c ->
+                    val full = normTitle(c.title, keepBrackets = true)
+                    full == wantedFull || (normTitle(c.title, keepBrackets = false) == wanted &&
+                        (originalIsVariant || !VARIANT.containsMatchIn(c.title)))
+                }
+                .filter { c -> duration == null || c.duration == null || kotlin.math.abs(c.duration!! - duration) <= 15_000 }
+                .sortedBy { if (normTitle(it.title, keepBrackets = true) == wantedFull) 0 else 1 }
+                .take(3)
+            for (c in candidates) {
+                try {
+                    val s = createStreamableForQuality(c, quality, retry = false, allowSubstitute = true)
+                    println("GladixDeezer substituteBySearch id=$trackId -> ${c.id}")
+                    return s.copy(extras = s.extras + (ALT_VERSION_EXTRA to "1"))
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (e: Exception) {
+                    println("GladixDeezer substituteBySearch candidate ${c.id} failed: ${e.message}")
+                }
+            }
+            null
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            println("GladixDeezer substituteBySearch id=$trackId failed: ${e.message}")
+            null
+        }
+    }
+
+    private fun normTitle(s: String, keepBrackets: Boolean): String {
+        val base = if (keepBrackets) s else s.replace(Regex("""\(.*?\)|\[.*?]"""), " ").substringBefore(" - ")
+        return base.lowercase().replace(Regex("""[^\p{L}\p{N}]"""), "")
+    }
 
     companion object {
         // Hand-off key for a substituted recording, written by createStreamableForQuality's
@@ -836,6 +900,14 @@ class DeezerTrackClient(private val deezerExtension: DeezerExtension, private va
         // of mislabelling this marker exists to remove. The test used to be "the re-fetched id
         // differs"; it is now structural, since only the FALLBACK_ID block stamps the key.
         private const val ALT_VERSION_EXTRA = "ALT_VERSION"
+        // Vibes: what substituteBySearch needs to find the same song on another release
+        private const val SUB_TITLE = "SUB_TITLE"
+        private const val SUB_ARTIST = "SUB_ARTIST"
+        private const val SUB_DURATION = "SUB_DURATION"
+        private val VARIANT = Regex(
+            """\b(live|remix|rmx|acoustic|acustic[ao]|instrumental|karaoke|sped up|slowed|demo)\b""",
+            RegexOption.IGNORE_CASE,
+        )
 
         // ⚠️ HARDCODED ENGLISH, CONSISTENT WITH THIS MODULE. The extension has no resources
         // and no locale plumbing for display strings; its sibling labels ("FLAC", "320kbps",

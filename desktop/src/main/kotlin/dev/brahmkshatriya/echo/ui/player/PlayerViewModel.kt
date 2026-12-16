@@ -179,6 +179,7 @@ class PlayerViewModel(private val context: Context, private val loader: Extensio
         if (list.isEmpty()) return
         val start = if (shuffleList) 0 else index.coerceIn(0, list.size - 1)
         consecutiveErrors = 0
+        userQueued.clear()
         exo.setMediaItems(list.map { itemFor(id, it, context) }, start, 0)
         exo.prepare()
         publish()
@@ -198,11 +199,24 @@ class PlayerViewModel(private val context: Context, private val loader: Extensio
     fun queue(): List<MediaItem> = (0 until exo.mediaItemCount).map { exo.getMediaItemAt(it) }
     fun addToQueue(extId: String, tracks: List<Track>, next: Boolean) {
         val items = tracks.map { itemFor(extId, it, null) }
-        if (exo.mediaItemCount == 0) { exo.setMediaItems(items, 0, 0); exo.prepare(); exo.play(); return }
-        if (next) exo.addMediaItems(exo.currentMediaItemIndex + 1, items) else exo.addMediaItems(items)
+        if (exo.mediaItemCount == 0) { userQueued.clear(); exo.setMediaItems(items, 0, 0); exo.prepare(); exo.play(); userQueued += items.map { it.mediaId }; return }
+        // Like Spotify: queued songs play right after the current one, before the rest of the
+        // playlist / radio, in the order they were queued (not after the whole playlist).
+        var at = (exo.currentMediaItemIndex + 1).coerceAtMost(exo.mediaItemCount)
+        if (!next) while (at < exo.mediaItemCount && exo.getMediaItemAt(at).mediaId in userQueued) at++
+        exo.addMediaItems(at, items)
+        userQueued += items.map { it.mediaId }
+        publish()
     }
+    /** mediaIds the user queued by hand (see [addToQueue]); forgotten when a new queue starts. */
+    private val userQueued = mutableSetOf<String>()
     /** Vibes: songs that continue a single shared/recommended song (instead of looping it). */
-    fun appendTracks(extId: String, tracks: List<Track>) { if (tracks.isNotEmpty()) addToQueue(extId, tracks, next = false) }
+    fun appendTracks(extId: String, tracks: List<Track>) {
+        if (tracks.isEmpty()) return
+        val items = tracks.map { itemFor(extId, it, null) }
+        if (exo.mediaItemCount == 0) { exo.setMediaItems(items, 0, 0); exo.prepare(); exo.play(); return }
+        exo.addMediaItems(items)
+    }
     fun removeQueueItem(i: Int) { exo.removeMediaItem(i); publish() }
     fun moveQueueItem(from: Int, to: Int) { exo.moveMediaItem(from, to); publish() }
     /** Jumps to queue entry [i] and plays it. */
