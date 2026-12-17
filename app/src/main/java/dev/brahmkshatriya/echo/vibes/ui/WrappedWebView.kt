@@ -43,8 +43,14 @@ import kotlinx.coroutines.cancel
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import org.json.JSONObject
+import java.io.BufferedOutputStream
 import java.io.File
+import java.net.InetAddress
+import java.net.ServerSocket
+import java.net.Socket
+import java.net.URLDecoder
 import java.util.concurrent.atomic.AtomicInteger
+import kotlin.concurrent.thread
 
 /*
  * Phone: the Wrapped film plays in a WebView in a window of its own (WrappedActivity), not inside
@@ -82,6 +88,7 @@ class WrappedActivity : ComponentActivity() {
     }
 
     private var web: WebView? = null
+    private var videoServer: WrappedVideoServer? = null
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main)
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -91,7 +98,18 @@ class WrappedActivity : ComponentActivity() {
         if (p == null) { finish(); return }   // process restarted: nothing to play
         current = this
         window.decorView.setBackgroundColor(Color.BLACK)
-        val w = filmView(this, p) { n, a -> handle(n, a) }
+        // the music video is fetched by the page itself from a loopback http server: WebView
+        // does not reliably send <video> media requests through shouldInterceptRequest, so
+        // the relative "video?id=" ref never reached the old intercept proxy on the phone.
+        // If the bind somehow fails, refs stay relative and that intercept is the fallback.
+        val server = runCatching { WrappedVideoServer() }.getOrNull()
+        videoServer = server
+        if (server != null) WrappedWeb.videoProxyBase = server.base
+        // the payload was built before this activity (and its proxy port) existed, so its
+        // pre-resolved video refs are still relative: point them at the loopback server.
+        // The companion payload itself is left untouched, so a recreated activity re-derives
+        // them against its own fresh port.
+        val w = filmView(this, if (server == null) p else server.absolutize(p), server?.base) { n, a -> handle(n, a) }
         web = w
         setContentView(w)
     }
@@ -177,6 +195,11 @@ class WrappedActivity : ComponentActivity() {
         scope.cancel()
         web?.run { stopLoading(); loadUrl("about:blank"); removeJavascriptInterface("VibesBridge"); destroy() }
         web = null
+        videoServer?.let { server ->
+            if (WrappedWeb.videoProxyBase == server.base) WrappedWeb.videoProxyBase = null
+            server.close()
+        }
+        videoServer = null
         if (current === this) current = null
         if (isFinishing) onAction?.invoke("closed", "")
         super.onDestroy()
@@ -184,13 +207,16 @@ class WrappedActivity : ComponentActivity() {
 }
 
 @SuppressLint("SetJavaScriptEnabled", "JavascriptInterface")
-private fun filmView(context: Context, payload: String, act: (String, String) -> Unit): WebView {
+private fun filmView(context: Context, payload: String, videoBase: String?, act: (String, String) -> Unit): WebView {
     val served = AtomicInteger()
     return WebView(context).apply {
         setBackgroundColor(Color.BLACK)
         settings.javaScriptEnabled = true
         settings.domStorageEnabled = true
         settings.mediaPlaybackRequiresUserGesture = false
+        // the https page loads its music video over http from 127.0.0.1: loopback is
+        // potentially trustworthy (not mixed content) and the manifest allows cleartext,
+        // but keep ALWAYS_ALLOW so no WebView build can block the video as mixed content
         settings.mixedContentMode = WebSettings.MIXED_CONTENT_ALWAYS_ALLOW
         settings.allowFileAccess = false
         settings.allowContentAccess = false
@@ -207,7 +233,8 @@ private fun filmView(context: Context, payload: String, act: (String, String) ->
                 val path = url.path.orEmpty().trimStart('/')
                 if (path == "wrapped/data.json") return WebResourceResponse("application/json", "utf-8", payload.byteInputStream())
                 if (path == "wrapped/video") {
-                    // local range proxy for the music video (see WrappedWeb.resolveVideoStream)
+                    // fallback only, if the loopback server failed to start: <video> requests
+                    // do not reliably reach shouldInterceptRequest (see WrappedVideoServer)
                     val id = url.getQueryParameter("id").orEmpty()
                     val range = request.requestHeaders["Range"] ?: request.requestHeaders["range"]
                     val start = range?.substringAfter("bytes=", "")?.substringBefore('-')?.toLongOrNull() ?: 0L
@@ -233,7 +260,7 @@ private fun filmView(context: Context, payload: String, act: (String, String) ->
             override fun onPageFinished(view: WebView, url: String) {
                 if (url.startsWith("about:")) return
                 val wv = runCatching { WebView.getCurrentWebViewPackage()?.versionName }.getOrNull()
-                act("diag", "pagina caricata · file serviti ${served.get()} · WebView $wv · ${view.width}×${view.height}")
+                act("diag", "pagina caricata · file serviti ${served.get()} · WebView $wv · ${view.width}×${view.height} · video ${videoBase ?: "intercept"}")
             }
 
             override fun onReceivedError(view: WebView, request: WebResourceRequest, error: WebResourceError) {
@@ -260,5 +287,111 @@ private fun filmView(context: Context, payload: String, act: (String, String) ->
                 post { loadUrl(ORIGIN + "wrapped/index.html?data=data.json&top=$safeTop&bottom=$safeBottom") }
             }
         })
+    }
+}
+
+/**
+ * Loopback range proxy for the music video, alive only while WrappedActivity is.
+ *
+ * Why not shouldInterceptRequest (the build-155 route): Android WebView does not reliably
+ * invoke it for <video> media requests — the element sat on its grey play icon and no request
+ * ever reached the intercept, even though the resolver and the bounded-chunk logic behind it
+ * were fine. A real http://127.0.0.1:<port>/video?id= url is fetched by Chromium's media
+ * stack itself, Range header and all, and answered here through [WrappedWeb.videoChunk]
+ * (which turns each ask into a bounded upstream Range googlevideo accepts).
+ *
+ * Loopback only, ephemeral port, one daemon thread per connection; the only route is
+ * GET/HEAD /video?id=<youtube id>, and videoChunk itself rejects any id that is not one.
+ */
+private class WrappedVideoServer {
+    private val socket = ServerSocket(0, 16, InetAddress.getByName("127.0.0.1"))
+    val base = "http://127.0.0.1:${socket.localPort}/"
+    @Volatile private var open = true
+
+    init {
+        thread(name = "wrapped-video-server", isDaemon = true) {
+            while (open) {
+                val c = runCatching { socket.accept() }.getOrNull() ?: break
+                thread(isDaemon = true) { runCatching { c.use(::serve) } }
+            }
+        }
+    }
+
+    /**
+     * The payload's pre-resolved video refs, made absolute against [base]. Anchored on the
+     * `:"` that starts a JSON object value (the payload is compact kotlinx JSON, and the
+     * videoStreams refs are object values): a lookalike inside a title would be escaped as
+     * `:\"video?id=` and does not match.
+     */
+    fun absolutize(payload: String): String = payload
+        .replace(":\"vonly:video?id=", ":\"vonly:${base}video?id=")
+        .replace(":\"video?id=", ":\"${base}video?id=")
+
+    fun close() { open = false; runCatching { socket.close() } }
+
+    private fun serve(c: Socket) {
+        // generous: a chunk can wait on a fresh stream resolution before it is fetched
+        c.soTimeout = 30_000
+        val input = c.getInputStream().bufferedReader(Charsets.ISO_8859_1)
+        val line = input.readLine() ?: return
+        var range: String? = null
+        var headers = 0
+        while (headers++ < 64) {
+            val h = input.readLine() ?: break
+            if (h.isEmpty()) break
+            if (h.startsWith("Range:", ignoreCase = true)) range = h.substringAfter(':').trim()
+        }
+        val parts = line.split(' ')
+        val method = parts.getOrNull(0).orEmpty()
+        val target = parts.getOrNull(1).orEmpty()
+        val out = BufferedOutputStream(c.getOutputStream())
+        fun reply(code: Int, reason: String, body: String) {
+            val bytes = body.toByteArray()
+            out.write(("HTTP/1.1 $code $reason\r\nContent-Type: text/plain\r\n" +
+                "Content-Length: ${bytes.size}\r\nCache-Control: no-store\r\nConnection: close\r\n\r\n").toByteArray())
+            if (method != "HEAD") out.write(bytes)
+            out.flush()
+        }
+        if (target.substringBefore('?') != "/video") return reply(404, "Not Found", "not found")
+        if (method != "GET" && method != "HEAD") return reply(405, "Method Not Allowed", "method not allowed")
+        val id = target.substringAfter('?', "").split('&')
+            .firstOrNull { it.startsWith("id=") }
+            ?.let { runCatching { URLDecoder.decode(it.substring(3), "UTF-8") }.getOrNull() }
+            .orEmpty()
+
+        // Range: bytes=start-end | bytes=start- | bytes=-suffix (first range only; the media
+        // stack never asks for several). No Range at all is answered like bytes=0-: the body
+        // is one bounded chunk either way, so 206 with the full declared length is the truth.
+        var start = 0L
+        var endWanted = -1L
+        var suffix = -1L
+        val spec = range?.substringAfter("bytes=", "")?.substringBefore(',')?.trim().orEmpty()
+        if (spec.isNotEmpty()) {
+            val from = spec.substringBefore('-').trim()
+            val to = spec.substringAfter('-', "").trim()
+            if (from.isEmpty()) suffix = to.toLongOrNull()?.takeIf { it > 0 } ?: -1L
+            else {
+                start = from.toLongOrNull()?.coerceAtLeast(0) ?: 0L
+                endWanted = to.toLongOrNull() ?: -1L
+            }
+        }
+        var chunk = runCatching { WrappedWeb.videoChunk(id, if (suffix > 0) 0 else start) }.getOrNull()
+            ?: return reply(404, "Not Found", "not found")
+        if (suffix > 0) {
+            // suffix counts back from the declared (possibly truncated) end, the same total
+            // the Content-Range below advertises; the probe chunk above only taught us that end
+            start = (chunk.cap - suffix).coerceAtLeast(0)
+            if (start > 0) chunk = runCatching { WrappedWeb.videoChunk(id, start) }.getOrNull()
+                ?: return reply(404, "Not Found", "not found")
+        }
+        // never send past the end the client asked for, even though the chunk may hold more
+        val end = if (endWanted in chunk.start..chunk.end) endWanted else chunk.end
+        val length = (end - chunk.start + 1).toInt()
+        out.write(("HTTP/1.1 206 Partial Content\r\nContent-Type: video/mp4\r\n" +
+            "Content-Range: bytes ${chunk.start}-$end/${chunk.cap}\r\n" +
+            "Accept-Ranges: bytes\r\nContent-Length: $length\r\n" +
+            "Cache-Control: no-store\r\nConnection: close\r\n\r\n").toByteArray())
+        if (method != "HEAD") out.write(chunk.bytes, 0, length)
+        out.flush()
     }
 }

@@ -129,6 +129,19 @@ object WrappedWeb {
     private fun ConcurrentHashMap<String, Cached>.fresh(key: String): String? =
         this[key]?.takeIf { it.exp > System.currentTimeMillis() }?.value
 
+    /**
+     * Absolute base of the phone's loopback video proxy ("http://127.0.0.1:<port>/", trailing
+     * slash included), set by WrappedActivity for as long as it lives; null on desktop, where
+     * its own server answers the relative ref. Android WebView does not reliably route <video>
+     * media requests through shouldInterceptRequest (the grey play icon on build-155), so on
+     * the phone the page must get a real http url it can fetch itself.
+     */
+    @Volatile var videoProxyBase: String? = null
+
+    /** The ref the page loads for [id]: "vonly:" prefix kept, absolute on phone, relative on PC. */
+    private fun videoRef(id: String, vonly: Boolean): String =
+        (if (vonly) "vonly:" else "") + (videoProxyBase ?: "") + "video?id=" + id
+
     // ------------------------------------------------------------------ payload
 
     /** Background fetches live here, not in the caller's scope: cancelling a blocking OkHttp call
@@ -198,7 +211,10 @@ object WrappedWeb {
         persistCache(force = true)
         val previews = songs.keys.mapNotNull { k -> previewCache.fresh(k)?.let { k to it } }.toMap()
         val videos = videoFor.mapNotNull { s -> videoIdCache.fresh(s.key)?.let { s.key to it } }.toMap()
-        val streams = videos.values.distinct().mapNotNull { id -> streamCache.fresh(id)?.takeIf { '|' in it }?.let { id to ((if (it.startsWith("vonly:")) "vonly:" else "") + "video?id=" + id) } }.toMap()
+        // same ref resolveVideoStream hands out; on the phone the payload is built before
+        // WrappedActivity (and its loopback proxy) exists, so these may still be relative
+        // here — the activity absolutizes them against the proxy base before serving data.json
+        val streams = videos.values.distinct().mapNotNull { id -> streamCache.fresh(id)?.takeIf { '|' in it }?.let { id to videoRef(id, it.startsWith("vonly:")) } }.toMap()
         json(d, previews, videos, streams).toString()
     }
 
@@ -335,12 +351,13 @@ object WrappedWeb {
      * What the page gets is never the googlevideo url itself: those urls only answer bounded
      * Range requests inside roughly the first minute, while Chromium's <video> opens with an
      * open-ended Range and gets a 403 (the reason videos never played). The page gets a local
-     * proxy reference instead; the phone's shouldInterceptRequest / the desktop server answer
-     * it through [videoChunk], which fetches bounded chunks upstream.
+     * proxy reference instead — an absolute loopback url on the phone (see [videoProxyBase]),
+     * a relative one on desktop — answered through [videoChunk], which fetches bounded
+     * chunks upstream.
      */
     suspend fun resolveVideoStream(id: String): String? {
         val raw = resolveRaw(id) ?: return null
-        return (if (raw.startsWith("vonly:")) "vonly:" else "") + "video?id=" + id
+        return videoRef(id, raw.startsWith("vonly:"))
     }
 
     private suspend fun resolveRaw(id: String): String? {
