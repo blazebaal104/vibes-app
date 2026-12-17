@@ -645,6 +645,7 @@ class PlayerViewModel(
         ColdStartPlayProbe.recordUi()
         withBrowser { controller ->
             if (list.isEmpty()) return@withBrowser
+            userQueued.clear()
             // P2 — current+upcoming: start at the tapped track (index 0) and drop the tracks before it,
             // so it lands at index 0 with nothing stranded above and a zero persisted index — matching
             // playItem and freshContextUpcoming. `index` locates the tapped track within `list`.
@@ -714,15 +715,24 @@ class PlayerViewModel(
         withBrowser { controller ->
             val items = tracks.map { MediaItemUtils.build(app, downloadFlow.value, MediaState.Unloaded(extId, it), null) }
             if (controller.mediaItemCount == 0) {
+                userQueued.clear()
                 controller.setMediaItems(items, 0, 0)
                 controller.prepare()
                 controller.play()
             } else {
-                val at = if (next) (controller.currentMediaItemIndex + 1).coerceAtMost(controller.mediaItemCount) else controller.mediaItemCount
+                // Like Spotify: queued songs play right after the current one, before the rest of the
+                // playlist / radio, in the order they were queued. Before, "Aggiungi alla coda" put them
+                // after the whole playlist (or after 30 radio songs), so it looked like it did nothing.
+                var at = (controller.currentMediaItemIndex + 1).coerceAtMost(controller.mediaItemCount)
+                if (!next) while (at < controller.mediaItemCount && controller.getMediaItemAt(at).mediaId in userQueued) at++
                 controller.addMediaItems(at, items)
             }
+            userQueued += items.map { it.mediaId }
         }
     }
+
+    /** Vibes: mediaIds the user queued by hand (see [addToQueue]); forgotten when a new queue starts. */
+    private val userQueued = java.util.Collections.synchronizedSet(mutableSetOf<String>())
 
     fun backfillQueue(
         extensionId: String, item: EchoMediaItem, loaded: Boolean, startTrackId: String,

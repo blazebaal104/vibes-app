@@ -31,6 +31,7 @@ import androidx.compose.material.icons.automirrored.rounded.QueueMusic
 import androidx.compose.material.icons.rounded.SkipNext
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.Delete
+import androidx.compose.material.icons.rounded.MoreVert
 import androidx.compose.material.icons.rounded.Download
 import androidx.compose.material.icons.rounded.Edit
 import androidx.compose.material.icons.rounded.Image
@@ -311,7 +312,7 @@ fun CollectionHeader(
                         leadingIcon = { Icon(Icons.Rounded.SkipNext, null) },
                         onClick = { open = false; app.engine.enqueue(queue, next = true)?.let { nav.toast(it) } })
                     androidx.compose.material3.DropdownMenuItem(
-                        text = { Text("Aggiungi in fondo alla coda") },
+                        text = { Text("Aggiungi alla coda") },
                         leadingIcon = { Icon(Icons.AutoMirrored.Rounded.QueueMusic, null) },
                         onClick = { open = false; app.engine.enqueue(queue, next = false)?.let { nav.toast(it) } })
                 }
@@ -362,11 +363,28 @@ fun PlaylistScreen(id: String) {
                         KaraokePrepButton(p.songs)
                         DownloadAllButton(p.songs, p.name)
                         IconButton(onClick = { nav.share = ShareItem.Playlist(p) }) { Icon(Icons.Rounded.Share, "Condividi") }
-                        IconButton(onClick = { editing = true }) { Icon(Icons.Rounded.Edit, "Modifica") }
-                        IconButton(onClick = {
-                            coverPicker.launch(androidx.activity.result.PickVisualMediaRequest(androidx.activity.result.contract.ActivityResultContracts.PickVisualMedia.ImageOnly))
-                        }) { Icon(Icons.Rounded.Image, "Cambia copertina") }
-                        IconButton(onClick = { deleting = true }) { Icon(Icons.Rounded.Delete, "Elimina") }
+                        // Edit / cover / delete live in a "⋮" menu: as separate icons the row was wider
+                        // than most phones and pushed "Elimina" off screen (bug from a friend: "non c'è
+                        // più il pulsante per eliminare una playlist").
+                        Box {
+                            var more by remember { mutableStateOf(false) }
+                            IconButton(onClick = { more = true }) { Icon(Icons.Rounded.MoreVert, "Altro") }
+                            androidx.compose.material3.DropdownMenu(more, { more = false }) {
+                                androidx.compose.material3.DropdownMenuItem(
+                                    text = { Text("Modifica") }, leadingIcon = { Icon(Icons.Rounded.Edit, null) },
+                                    onClick = { more = false; editing = true })
+                                androidx.compose.material3.DropdownMenuItem(
+                                    text = { Text("Cambia copertina") }, leadingIcon = { Icon(Icons.Rounded.Image, null) },
+                                    onClick = {
+                                        more = false
+                                        coverPicker.launch(androidx.activity.result.PickVisualMediaRequest(androidx.activity.result.contract.ActivityResultContracts.PickVisualMedia.ImageOnly))
+                                    })
+                                androidx.compose.material3.DropdownMenuItem(
+                                    text = { Text("Elimina playlist", color = MaterialTheme.colorScheme.error) },
+                                    leadingIcon = { Icon(Icons.Rounded.Delete, null, tint = MaterialTheme.colorScheme.error) },
+                                    onClick = { more = false; deleting = true })
+                            }
+                        }
                     }
                 )
             }
