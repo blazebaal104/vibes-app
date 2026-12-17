@@ -162,6 +162,31 @@ h1{font-size:clamp(58px,17vw,96px)} h2{font-size:clamp(38px,11.5vw,62px)}
 .open-covers img{width:31%;aspect-ratio:1;object-fit:cover;border-radius:18px;box-shadow:0 20px 44px rgba(0,0,0,.5)}
 .open-covers img:nth-child(1){transform:rotate(-5deg)}.open-covers img:nth-child(2){transform:translateY(16px) rotate(2deg)}.open-covers img:nth-child(3){transform:rotate(5deg)}
 .bigpct{font-size:clamp(90px,30vw,170px);line-height:.9;font-weight:800}
+
+/* round3: fill the frame */
+section{justify-content:center;gap:6px}
+.open-covers img{width:44%;margin-right:-6%}
+.open-covers{margin-top:36px}
+.chiprow{flex-direction:column;align-items:stretch}
+.chip{padding:22px 26px;font-size:21px;text-align:left;border-radius:22px}
+.hours i{background:linear-gradient(180deg,var(--c3),var(--c2));opacity:.85}
+.river i{background:linear-gradient(180deg,var(--c3),var(--c2))}
+section.light .river i,section.light .hours i{background:linear-gradient(180deg,#160a24,var(--c2))}
+.dots i{width:17px;height:17px}.dots{max-width:100%;gap:11px}
+.orbit figure{width:150px}.orbit img{width:138px;height:138px}
+.orbit figcaption{font-size:16px}
+.holdbtn{width:190px;height:190px;font-size:19px}
+.ghost{top:auto;bottom:4%;font-size:26vw;opacity:.8}
+section:nth-child(odd) .ghost{left:auto;right:-6%}
+.kick{background:var(--c2);border:none;color:#fff}
+section.light .kick{background:#160a24;color:#fff}
+.finale-title{font-size:clamp(44px,13vw,72px);line-height:.95;font-weight:800;letter-spacing:-.02em}
+.finale-stats{margin-top:18px;display:flex;flex-direction:column;gap:8px}
+.finale-stats div{display:flex;justify-content:space-between;align-items:baseline;gap:16px;border-top:2px solid rgba(255,255,255,.35);padding-top:12px}
+.finale-stats span{font-size:13px;font-weight:700;letter-spacing:.2em;text-transform:uppercase;opacity:.8}
+.finale-stats b{font-size:24px;text-align:right}
+.actions button{background:rgba(22,10,36,.55);border-color:rgba(255,255,255,.5)}
+section[data-key=end]{justify-content:flex-start;padding-top:64px}section[data-key=end] .open-covers{margin-top:16px}section[data-key=end] .open-covers img{width:36%}
 @media (prefers-reduced-motion:reduce){.rv{transition:none;opacity:1;transform:none}.hero-cover,.vidbox img.fb{animation:none!important}}
 </style></head><body>
 <canvas id="bg"></canvas><canvas id="fire"></canvas>
@@ -574,7 +599,7 @@ function buildSections(){
       ((p.covers||[]).length?'<div class="mosaic rv d3">'+p.covers.slice(0,9).map(c=>'<img src="'+esc(c)+'" alt="" loading="lazy">').join('')+'</div>':''),
       p.s);}
   if((D.circle||[]).length){const c=D.circle.slice(0,4);
-    push('circle','<p class="kick rv">Chi suona vicino</p><h2 class="rv d1">Qualcuno ascolta sorprendentemente vicino a te.</h2>'+
+    push('circle','<p class="kick rv">Chi suona vicino</p><h2 class="rv d1">Qualcuno suona vicino a te.</h2>'+
       '<div class="bigpct rv d2">'+fmt(c[0].pct)+'%</div><div class="people rv d2">'+c.map(p=>'<div class="person">'+
         (p.img?'<img src="'+esc(p.img)+'" alt="">':'<div class="ava">'+esc(p.emoji||'♪')+'</div>')+
         '<div><b>'+esc(p.name)+'</b><span>'+((p.shared||[]).slice(0,3).map(esc).join(' · ')||'gusti vicini')+'</span></div>'+
@@ -592,15 +617,15 @@ function buildSections(){
     :prof.loyal?['Fedeltà in cuffia','Poche voci, scelte bene, ascoltate a fondo.']
     :prof.loop?['Dito sul replay','Se una canzone funziona, la fai funzionare ancora.']
     :['Equilibrista del suono','Un po’ di tutto, senza perdere il filo.'];
-  push('end','<p class="kick rv">La tua firma</p><div class="card rv d1">'+
-    '<h2 style="font-size:36px">'+esc(arch[0])+'</h2><p class="sub" style="margin-top:8px">'+esc(arch[1])+'</p>'+
+  push('end','<p class="kick rv">La tua firma</p><div class="rv d1">'+
+     '<div class="finale-title">'+esc(arch[0])+'</div><p class="sub" style="margin-top:12px">'+esc(arch[1])+'</p>'+
     ((D.topSongs||[]).filter(t=>t.s&&t.s.c).length>=3?'<div class="open-covers" style="margin-top:18px">'+D.topSongs.filter(t=>t.s&&t.s.c).slice(0,3).map(t=>'<img src="'+esc(t.s.c)+'" alt="">').join('')+'</div>':'')+
-    '<div style="margin-top:16px">'+
-    (name?'<div class="row"><span>Ascoltatore</span><b>'+esc(name)+'</b></div>':'')+
-    '<div class="row"><span>Minuti</span><b>'+fmt(D.minutes)+'</b></div>'+
-    (top[0]?'<div class="row"><span>Canzone</span><b>'+esc(top[0].s.t)+'</b></div>':'')+
-    (arts[0]?'<div class="row"><span>Voce</span><b>'+esc(arts[0].n)+'</b></div>':'')+
-    (genres[0]?'<div class="row"><span>Colore</span><b>'+esc(genres[0].n)+'</b></div>':'')+
+    '<div class="finale-stats">'+
+    (name?'<div ><span>Ascoltatore</span><b>'+esc(name)+'</b></div>':'')+
+    '<div ><span>Minuti</span><b>'+fmt(D.minutes)+'</b></div>'+
+    (top[0]?'<div ><span>Canzone</span><b>'+esc(top[0].s.t)+'</b></div>':'')+
+    (arts[0]?'<div ><span>Voce</span><b>'+esc(arts[0].n)+'</b></div>':'')+
+    (genres[0]?'<div ><span>Colore</span><b>'+esc(genres[0].n)+'</b></div>':'')+
     '</div></div>'+
     (D.nextDrop?'<p class="small rv d2" style="margin-top:18px">La prossima scia comincia il '+esc(D.nextDrop)+'.</p>':'')+
     '<div class="actions rv d3"><button class="main" id="btnShare">Condividi</button>'+
