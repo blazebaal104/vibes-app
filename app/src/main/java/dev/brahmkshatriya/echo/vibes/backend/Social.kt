@@ -626,6 +626,16 @@ class Social(context: Context, val supa: Supa) {
     suspend fun studioStats(days: Int = 28): StudioStats? =
         supa.rpc("vibes_studio_stats", buildJsonObject { put("ndays", days) })?.let { json.decodeFromJsonElement<StudioStats>(it) }
 
+    /**
+     * Who listened to a song published on Vibes, most listens first. The server only answers
+     * the publisher of that track (anyone else gets an empty list); null means the call itself
+     * failed, e.g. supabase/vibes_track_listeners.sql has not been run yet.
+     */
+    suspend fun trackListeners(uploadId: String): List<TrackListener>? = runCatching {
+        supa.rpc("vibes_track_listeners", buildJsonObject { put("item", uploadId) })
+            ?.let { (it as? kotlinx.serialization.json.JsonArray)?.map { e -> json.decodeFromJsonElement<TrackListener>(e) } }
+    }.getOrNull()
+
     suspend fun uploadsOf(userId: String): List<Upload> =
         supa.select("vibes_uploads", "user_id=eq.$userId&select=*&order=created_at.desc,track_no.asc")
             .map { json.decodeFromJsonElement<Upload>(it) }

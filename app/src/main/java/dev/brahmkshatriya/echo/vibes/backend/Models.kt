@@ -356,6 +356,25 @@ data class Sample(
 )
 
 
+/** One profile that listened to a song YOU published, and how many times (vibes_track_listeners). */
+@Serializable
+data class TrackListener(
+    @SerialName("user_id") val userId: String,
+    val username: String = "",
+    @SerialName("display_name") val displayName: String = "",
+    @SerialName("avatar_color") val avatarColor: String = "#B84DFF",
+    @SerialName("avatar_emoji") val avatarEmoji: String = "🎧",
+    @SerialName("avatar_url") val avatarUrl: String? = null,
+    val plays: Long = 0,
+    val minutes: Long = 0,
+    /** Epoch millis of their most recent listen. */
+    @SerialName("last_at") val lastAt: Long = 0,
+) {
+    val name get() = displayName.ifBlank { username }
+    fun profile() = Profile(userId, username, displayName, avatarColor = avatarColor,
+        avatarEmoji = avatarEmoji, avatarUrl = avatarUrl)
+}
+
 /** Someone liked or saved one of your published songs. */
 @Serializable
 data class UploadActivity(

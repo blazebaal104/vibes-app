@@ -46,6 +46,7 @@ import androidx.compose.material.icons.rounded.Share
 import androidx.compose.material.icons.rounded.Shuffle
 import androidx.compose.material.icons.rounded.SkipNext
 import androidx.compose.material.icons.rounded.SkipPrevious
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -71,6 +72,7 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import coil3.compose.AsyncImage
@@ -296,6 +298,7 @@ fun FullPlayer() {
             }
             Spacer(Modifier.height(18.dp))
         }
+        OwnTrackListenersCard(song)
         PlayerLyricsCard(song, pos, onOpenKaraoke = { karaoke = true })
         Spacer(Modifier.navigationBarsPadding().height(24.dp))
         }
@@ -346,4 +349,73 @@ fun ArtistLinks(
         if (names.isEmpty()) append(song.artist)
     }
     Text(text, style = style, color = color, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = modifier)
+}
+
+/**
+ * Scrolling down in the player on a song YOU published on Vibes: who listened to it and how
+ * many times each. Renders nothing for any other song; the server only answers the publisher,
+ * so nobody else can see this list. Tap a person to open their profile.
+ */
+@Composable
+fun OwnTrackListenersCard(song: SongRef) {
+    val app = LocalApp.current
+    val v = LocalVibes.current
+    // null = not (yet) known to be mine; once true, [listeners] null = still loading / unavailable
+    var mine by remember(song.id) { mutableStateOf<Boolean?>(null) }
+    var listeners by remember(song.id) { mutableStateOf<List<dev.brahmkshatriya.echo.vibes.backend.TrackListener>?>(null) }
+    var failed by remember(song.id) { mutableStateOf(false) }
+    LaunchedEffect(song.id) {
+        if (!dev.brahmkshatriya.echo.vibes.music.VibesUploads.isUpload(song.id)) { mine = false; return@LaunchedEffect }
+        val uploadId = song.id.removePrefix(dev.brahmkshatriya.echo.vibes.music.VibesUploads.PREFIX)
+        val me = app.social.uid
+        val upload = runCatching { app.social.uploadById(uploadId) }.getOrNull()
+        mine = me != null && upload != null && upload.userId == me
+        if (mine == true) {
+            val list = app.social.trackListeners(uploadId)
+            if (list == null) failed = true else listeners = list
+        }
+    }
+    if (mine != true) return
+    val list = listeners
+    Column(
+        Modifier.padding(horizontal = 16.dp).padding(bottom = 16.dp).fillMaxWidth()
+            .clip(RoundedCornerShape(22.dp)).background(v.card).padding(18.dp)
+    ) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Text("Chi ha ascoltato", style = MaterialTheme.typography.titleMedium,
+                fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f))
+            if (!list.isNullOrEmpty()) Text(
+                "${list.sumOf { it.plays }} ascolti · ${list.size} ${if (list.size == 1) "persona" else "persone"}",
+                style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+        }
+        Spacer(Modifier.height(10.dp))
+        when {
+            failed -> Text("Statistiche ascoltatori non ancora attive sul server",
+                color = MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.bodyMedium)
+            list == null -> Box(Modifier.fillMaxWidth().height(56.dp), contentAlignment = Alignment.Center) {
+                CircularProgressIndicator(modifier = Modifier.size(26.dp))
+            }
+            list.isEmpty() -> Text("Nessuno ha ancora ascoltato questo brano. Condividilo!",
+                color = MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.bodyMedium)
+            else -> list.forEach { l ->
+                Row(
+                    Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp))
+                        .clickable { app.nav.playerOpen = false; app.nav.open(Route.Profile(l.userId)) }
+                        .padding(vertical = 7.dp, horizontal = 6.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Avatar(l.profile(), 42.dp)
+                    Spacer(Modifier.width(12.dp))
+                    Column(Modifier.weight(1f)) {
+                        Text(l.name, style = MaterialTheme.typography.titleSmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        Text("@${l.username}", style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    }
+                    Text(if (l.plays == 1L) "1 ascolto" else "${l.plays} ascolti",
+                        style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.Bold)
+                }
+            }
+        }
+    }
 }
