@@ -206,6 +206,19 @@ private fun filmView(context: Context, payload: String, act: (String, String) ->
                 served.incrementAndGet()
                 val path = url.path.orEmpty().trimStart('/')
                 if (path == "wrapped/data.json") return WebResourceResponse("application/json", "utf-8", payload.byteInputStream())
+                if (path == "wrapped/video") {
+                    // local range proxy for the music video (see WrappedWeb.resolveVideoStream)
+                    val id = url.getQueryParameter("id").orEmpty()
+                    val range = request.requestHeaders["Range"] ?: request.requestHeaders["range"]
+                    val start = range?.substringAfter("bytes=", "")?.substringBefore('-')?.toLongOrNull() ?: 0L
+                    val chunk = runCatching { WrappedWeb.videoChunk(id, start) }.getOrNull()
+                        ?: return WebResourceResponse("text/plain", "utf-8", 404, "Not found", emptyMap(), null)
+                    return WebResourceResponse("video/mp4", null, 206, "Partial Content", mapOf(
+                        "Content-Range" to "bytes ${chunk.start}-${chunk.end}/${chunk.cap}",
+                        "Accept-Ranges" to "bytes",
+                        "Content-Length" to chunk.bytes.size.toString(),
+                    ), chunk.bytes.inputStream())
+                }
                 if (!path.startsWith("wrapped/") || ".." in path) return WebResourceResponse("text/plain", "utf-8", 404, "Not found", emptyMap(), null)
                 val mime = when (path.substringAfterLast('.')) {
                     "html" -> "text/html"; "js" -> "text/javascript"; "json" -> "application/json"; "css" -> "text/css"

@@ -198,7 +198,7 @@ object WrappedWeb {
         persistCache(force = true)
         val previews = songs.keys.mapNotNull { k -> previewCache.fresh(k)?.let { k to it } }.toMap()
         val videos = videoFor.mapNotNull { s -> videoIdCache.fresh(s.key)?.let { s.key to it } }.toMap()
-        val streams = videos.values.distinct().mapNotNull { id -> streamCache.fresh(id)?.let { id to it } }.toMap()
+        val streams = videos.values.distinct().mapNotNull { id -> streamCache.fresh(id)?.takeIf { '|' in it }?.let { id to ((if (it.startsWith("vonly:")) "vonly:" else "") + "video?id=" + id) } }.toMap()
         json(d, previews, videos, streams).toString()
     }
 
@@ -331,10 +331,22 @@ object WrappedWeb {
      * or null when YouTube won't give one (login/bot wall, age gate, no muxed format…). Cached
      * until the url's own expiry; concurrent asks for the same video share one resolution.
      */
+    /**
+     * What the page gets is never the googlevideo url itself: those urls only answer bounded
+     * Range requests inside roughly the first minute, while Chromium's <video> opens with an
+     * open-ended Range and gets a 403 (the reason videos never played). The page gets a local
+     * proxy reference instead; the phone's shouldInterceptRequest / the desktop server answer
+     * it through [videoChunk], which fetches bounded chunks upstream.
+     */
     suspend fun resolveVideoStream(id: String): String? {
+        val raw = resolveRaw(id) ?: return null
+        return (if (raw.startsWith("vonly:")) "vonly:" else "") + "video?id=" + id
+    }
+
+    private suspend fun resolveRaw(id: String): String? {
         if (!idShape.matches(id)) return null
         loadCache()
-        streamCache.fresh(id)?.let { return it }
+        streamCache.fresh(id)?.takeIf { '|' in it }?.let { return it }
         if ((failedUntil[id] ?: 0) > System.currentTimeMillis()) return null
         val job = inFlight.computeIfAbsent(id) { bg.async { doResolve(id) } }
         return try {
@@ -342,6 +354,35 @@ object WrappedWeb {
         } finally {
             inFlight.remove(id, job)
         }
+    }
+
+    class VideoChunk(val bytes: ByteArray, val start: Long, val end: Long, val cap: Long)
+
+    /** One bounded chunk of the (possibly truncated) video file, for the local range proxy.
+     *  Blocking: call off the main thread. Null = cannot serve (caller answers 404/416). */
+    fun videoChunk(id: String, startIn: Long): VideoChunk? {
+        if (!idShape.matches(id)) return null
+        repeat(2) { attempt ->
+            val raw = runCatching { kotlinx.coroutines.runBlocking { resolveRaw(id) } }.getOrNull() ?: return null
+            val url = raw.removePrefix("vonly:").substringBefore('|')
+            val cap = raw.substringAfter('|', "").toLongOrNull()?.takeIf { it > 0 } ?: return null
+            val start = startIn.coerceAtLeast(0)
+            if (start >= cap) return null
+            val end = minOf(start + 1_048_575L, cap - 1)
+            val req = Request.Builder().url(url)
+                .header("Range", "bytes=$start-$end")
+                .header("User-Agent", "com.google.ios.youtube/20.10.4 (iPhone16,2; U; CPU iOS 18_3_2 like Mac OS X;)")
+                .build()
+            val resp = runCatching { ytHttp.newCall(req).execute() }.getOrNull()
+            if (resp != null && resp.isSuccessful) {
+                val bytes = resp.use { it.body.bytes() }
+                if (bytes.isNotEmpty()) return VideoChunk(bytes, start, start + bytes.size - 1, cap)
+            } else resp?.close()
+            // upstream refused (IP-bound url aged out): evict and re-resolve once, never pass 403 on
+            streamCache.remove(id); failedUntil.remove(id)
+            if (attempt == 1) return null
+        }
+        return null
     }
 
     private suspend fun doResolve(id: String): String? {
@@ -366,14 +407,6 @@ object WrappedWeb {
     // YouTube tightens these over time, hence several, tried in order; all failing = no video.
     private val ytClients = listOf(
         YtClient(
-            "IOS", "20.10.4", "5",
-            "com.google.ios.youtube/20.10.4 (iPhone16,2; U; CPU iOS 18_3_2 like Mac OS X;)",
-            mapOf(
-                "deviceMake" to JsonPrimitive("Apple"), "deviceModel" to JsonPrimitive("iPhone16,2"),
-                "osName" to JsonPrimitive("iOS"), "osVersion" to JsonPrimitive("18.3.2.22D82"),
-            ),
-        ),
-        YtClient(
             "ANDROID_VR", "1.65.10", "28",
             "com.google.android.apps.youtube.vr.oculus/1.65.10 (Linux; U; Android 12L; Quest 3) gzip",
             mapOf(
@@ -383,17 +416,20 @@ object WrappedWeb {
             ),
         ),
         YtClient(
-            "ANDROID", "19.44.38", "3",
-            "com.google.android.youtube/19.44.38 (Linux; U; Android 14) gzip",
+            "IOS", "20.10.4", "5",
+            "com.google.ios.youtube/20.10.4 (iPhone16,2; U; CPU iOS 18_3_2 like Mac OS X;)",
+            mapOf(
+                "deviceMake" to JsonPrimitive("Apple"), "deviceModel" to JsonPrimitive("iPhone16,2"),
+                "osName" to JsonPrimitive("iOS"), "osVersion" to JsonPrimitive("18.3.2.22D82"),
+            ),
+        ),
+        YtClient(
+            "ANDROID", "20.10.38", "3",
+            "com.google.android.youtube/20.10.38 (Linux; U; Android 14) gzip",
             mapOf(
                 "osName" to JsonPrimitive("Android"), "osVersion" to JsonPrimitive("14"),
                 "androidSdkVersion" to JsonPrimitive(34),
             ),
-        ),
-        YtClient(
-            "TVHTML5_SIMPLY_EMBEDDED_PLAYER", "2.0", "85",
-            "Mozilla/5.0 (SMART-TV; Linux; Tizen 6.5) AppleWebkit/537.36 (KHTML, like Gecko) SamsungBrowser/4.0 Chrome/76.0.3809.146 TV Safari/537.36",
-            thirdParty = true,
         ),
     )
 
@@ -435,7 +471,7 @@ object WrappedWeb {
         // stream still plays in the film's <video>, with the song preview as its audio.
         val adaptive = (streaming["adaptiveFormats"] as? JsonArray).orEmpty().mapNotNull { it as? JsonObject }
 
-        data class Cand(val url: String, val height: Int, val bitrate: Int, val mp4: Boolean)
+        data class Cand(val url: String, val height: Int, val bitrate: Int, val mp4: Boolean, val clen: Long = 0, val avgBitrate: Int = 0)
         val cands = formats.mapNotNull { f ->
             // a plain url means unciphered; signatureCipher-only formats are unusable here
             val url = f["url"]?.jsonPrimitive?.contentOrNull?.takeIf { it.startsWith("http") } ?: return@mapNotNull null
@@ -444,7 +480,7 @@ object WrappedWeb {
             val height = f["height"]?.jsonPrimitive?.intOrNull
                 ?: f["qualityLabel"]?.jsonPrimitive?.contentOrNull?.filter(Char::isDigit)?.toIntOrNull()
                 ?: 0
-            Cand(url, height, f["bitrate"]?.jsonPrimitive?.intOrNull ?: 0, mime.startsWith("video/mp4"))
+            Cand(url, height, f["bitrate"]?.jsonPrimitive?.intOrNull ?: 0, mime.startsWith("video/mp4"), f["contentLength"]?.jsonPrimitive?.contentOrNull?.toLongOrNull() ?: 0, f["averageBitrate"]?.jsonPrimitive?.intOrNull ?: 0)
         }
         val muxed = cands.filter { it.mp4 && it.height in 1..720 }.maxWithOrNull(compareBy({ it.height }, { it.bitrate }))
             ?: cands.filter { it.height in 1..720 }.maxWithOrNull(compareBy({ it.height }, { it.bitrate }))
@@ -458,7 +494,7 @@ object WrappedWeb {
                 val mime = f["mimeType"]?.jsonPrimitive?.contentOrNull.orEmpty()
                 if (!mime.startsWith("video/mp4") || !mime.contains("avc1")) return@mapNotNull null
                 val height = f["height"]?.jsonPrimitive?.intOrNull ?: return@mapNotNull null
-                Cand(url, height, f["bitrate"]?.jsonPrimitive?.intOrNull ?: 0, true)
+                Cand(url, height, f["bitrate"]?.jsonPrimitive?.intOrNull ?: 0, true, f["contentLength"]?.jsonPrimitive?.contentOrNull?.toLongOrNull() ?: 0, f["averageBitrate"]?.jsonPrimitive?.intOrNull ?: 0)
             }.filter { it.height in 240..720 }
             pick = vOnly.filter { it.height >= 480 }.minWithOrNull(compareBy({ it.height }, { it.bitrate }))
                 ?: vOnly.maxWithOrNull(compareBy({ it.height }, { it.bitrate }))
@@ -468,8 +504,22 @@ object WrappedWeb {
 
         val expiresIn = streaming["expiresInSeconds"]?.jsonPrimitive?.contentOrNull?.toLongOrNull() ?: 10_800
         val ttlMs = ((expiresIn - 120).coerceIn(60, 5 * 3_600)).times(1000)
-        streamCache[id] = Cached(prefix + pick.url, System.currentTimeMillis() + ttlMs)
+        // PO-token-less urls only serve bounded ranges inside ~the first minute. Probe deep
+        // into the file: served = uncapped, refused = declare a truncated length (~45 s worth)
+        // so the player buffers that, plays it and loops at EOF instead of dying on a 403.
+        val clen = pick.clen
+        var cap = if (clen > 0) clen else 2_621_440L
+        if (clen > 1_048_576L) {
+            val probeAt = minOf(clen - 65_536L, 8_388_608L)
+            val probe = Request.Builder().url(pick.url)
+                .header("Range", "bytes=$probeAt-${probeAt + 65_535L}")
+                .header("User-Agent", client.userAgent).build()
+            val served = runCatching { ytHttp.newCall(probe).execute().use { it.isSuccessful } }.getOrDefault(false)
+            if (!served) cap = minOf(clen, if (pick.avgBitrate > 0) pick.avgBitrate * 45L / 8 else 2_621_440L)
+        }
+        val stored = prefix + pick.url + "|" + cap
+        streamCache[id] = Cached(stored, System.currentTimeMillis() + ttlMs)
         persistCache()
-        return prefix + pick.url
+        return stored
     }
 }

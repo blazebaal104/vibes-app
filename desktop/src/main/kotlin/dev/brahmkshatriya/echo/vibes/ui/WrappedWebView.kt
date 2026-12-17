@@ -57,11 +57,14 @@ private class WrappedServer(private val payload: String, private val onAct: (Str
         val input = raw.bufferedReader(Charsets.ISO_8859_1)
         val line = input.readLine() ?: return
         var contentLength = 0
+        var rangeStart = 0L
         while (true) {
             val h = input.readLine() ?: break
             if (h.isEmpty()) break
             if (h.startsWith("Content-Length:", ignoreCase = true))
                 contentLength = h.substringAfter(':').trim().toIntOrNull()?.coerceIn(0, 16_000_000) ?: 0
+            if (h.startsWith("Range:", ignoreCase = true))
+                rangeStart = h.substringAfter("bytes=", "").substringBefore('-').trim().toLongOrNull() ?: 0L
         }
         // a POST body (the signature card's PNG data url is far too big for a query string)
         val bodyText = if (contentLength > 0) {
@@ -92,6 +95,18 @@ private class WrappedServer(private val payload: String, private val onAct: (Str
         }
         when {
             path == "/data.json" -> reply(200, "application/json; charset=utf-8", payload.toByteArray())
+            path == "/wrapped/video" -> {
+                // local range proxy for the music video (see WrappedWeb.resolveVideoStream)
+                val chunk = runCatching { WrappedWeb.videoChunk(query["id"].orEmpty(), rangeStart) }.getOrNull()
+                if (chunk == null) reply(404, "text/plain", "not found".toByteArray())
+                else {
+                    out.write(("HTTP/1.1 206 Partial Content\r\nContent-Type: video/mp4\r\n" +
+                        "Content-Range: bytes ${chunk.start}-${chunk.end}/${chunk.cap}\r\n" +
+                        "Accept-Ranges: bytes\r\nContent-Length: ${chunk.bytes.size}\r\n" +
+                        "Cache-Control: no-store\r\nConnection: close\r\n\r\n").toByteArray())
+                    out.write(chunk.bytes); out.flush()
+                }
+            }
             path == "/video" -> video(query["id"].orEmpty())
             path == "/act" -> {
                 val n = query["n"].orEmpty(); val a = query["a"].orEmpty()
