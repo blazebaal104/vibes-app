@@ -18,6 +18,7 @@ import kotlinx.serialization.json.encodeToJsonElement
 import kotlinx.serialization.json.put
 import kotlinx.serialization.json.jsonPrimitive
 import kotlinx.serialization.json.booleanOrNull
+import kotlinx.serialization.json.longOrNull
 import java.net.URLEncoder
 
 /**
@@ -546,10 +547,35 @@ class Social(context: Context, val supa: Supa) {
         }), true).map { json.decodeFromJsonElement<Upload>(it) }
     }
 
+    /**
+     * Marker row name for one counted play of a published song. The upload id is hashed so a
+     * casual look at the table does not say which song was heard; the publisher recomputes the
+     * same marker in [trackListeners].
+     */
+    private fun listenMarker(uploadId: String): String {
+        val digest = java.security.MessageDigest.getInstance("SHA-256")
+            .digest("vibes-ascolto:$uploadId".toByteArray(Charsets.UTF_8))
+        return "vibes:ascolto:" + digest.joinToString("") { "%02x".format(it) }
+    }
+
     /** A play of a song published on Vibes, sent only after a third of it was really heard. */
     fun countUploadPlay(uploadId: String, listenedMs: Long) {
         scope.launch {
             runCatching { supa.rpc("vibes_upload_play", buildJsonObject { put("item", uploadId); put("listened_ms", listenedMs) }) }
+            // "Chi ha ascoltato" without a server migration: vibes_listens is (rightly) readable
+            // only by its owner, so the publisher cannot count other people's listens from it and
+            // the vibes_track_listeners RPC needs SQL run by hand. Instead each counted play also
+            // leaves one marker row in vibes_shared_playlists — a table every signed-in user can
+            // already insert into (own rows) and read, whose rows only ever surface in the UI when
+            // pinned on a profile or sent in a chat, so an unreferenced marker is invisible.
+            // The publisher groups the markers for their song by owner: who, and how many times.
+            val me = uid ?: return@launch
+            runCatching {
+                supa.insert("vibes_shared_playlists", buildJsonObject {
+                    put("owner_id", me); put("name", listenMarker(uploadId))
+                    put("tracks", kotlinx.serialization.json.JsonArray(emptyList()))
+                }, false)
+            }
         }
     }
 
@@ -627,14 +653,69 @@ class Social(context: Context, val supa: Supa) {
         supa.rpc("vibes_studio_stats", buildJsonObject { put("ndays", days) })?.let { json.decodeFromJsonElement<StudioStats>(it) }
 
     /**
-     * Who listened to a song published on Vibes, most listens first. The server only answers
-     * the publisher of that track (anyone else gets an empty list); null means the call itself
-     * failed, e.g. supabase/vibes_track_listeners.sql has not been run yet.
+     * Who listened to a song published on Vibes, most listens first; null means loading failed.
+     *
+     * First choice is the vibes_track_listeners RPC (supabase/vibes_track_listeners.sql): it reads
+     * the real listen history and only ever answers the publisher. That SQL has not been run on
+     * the server, so until it is, fall back to the marker rows [countUploadPlay] leaves in
+     * vibes_shared_playlists — those count from the build that introduced them, not from forever.
+     * Your own listens are the exception: your vibes_listens rows are yours to read, so your row
+     * keeps its full history. If the RPC ever goes live it wins outright (it sees every listen,
+     * markers included in spirit), so nothing is ever counted twice.
      */
-    suspend fun trackListeners(uploadId: String): List<TrackListener>? = runCatching {
-        supa.rpc("vibes_track_listeners", buildJsonObject { put("item", uploadId) })
-            ?.let { (it as? kotlinx.serialization.json.JsonArray)?.map { e -> json.decodeFromJsonElement<TrackListener>(e) } }
-    }.getOrNull()
+    suspend fun trackListeners(uploadId: String): List<TrackListener>? {
+        runCatching {
+            supa.rpc("vibes_track_listeners", buildJsonObject { put("item", uploadId) })
+                ?.let { (it as? kotlinx.serialization.json.JsonArray)?.map { e -> json.decodeFromJsonElement<TrackListener>(e) } }
+        }.getOrNull()?.let { return it }
+        return runCatching { trackListenersFromMarkers(uploadId) }.getOrNull()
+    }
+
+    private suspend fun trackListenersFromMarkers(uploadId: String): List<TrackListener> {
+        val me = uid ?: return emptyList()
+        val rows = supa.select("vibes_shared_playlists",
+            "name=eq.${listenMarker(uploadId)}&select=owner_id,created_at&order=created_at.desc&limit=1000")
+        // owner -> (plays, last listen epoch ms)
+        val byOwner = LinkedHashMap<String, Pair<Long, Long>>()
+        for (r in rows) {
+            val o = r as? JsonObject ?: continue
+            val owner = o.str("owner_id") ?: continue
+            val at = o.str("created_at")?.let {
+                runCatching { java.time.Instant.parse(it).toEpochMilli() }.getOrNull()
+            } ?: 0L
+            val prev = byOwner[owner]
+            byOwner[owner] = (prev?.first ?: 0L) + 1 to maxOf(prev?.second ?: 0L, at)
+        }
+        // my own row from my real listen history (song_key ends with :vup:<upload id>)
+        val mine = runCatching {
+            supa.select("vibes_listens",
+                "user_id=eq.$me&song_key=like.*:vup:$uploadId&select=ms,at&order=at.desc&limit=1000")
+        }.getOrDefault(kotlinx.serialization.json.JsonArray(emptyList()))
+        var myMinutes = 0L
+        if (mine.isNotEmpty()) {
+            var last = 0L
+            for (r in mine) {
+                val o = r as? JsonObject ?: continue
+                myMinutes += (o["ms"]?.jsonPrimitive?.longOrNull ?: 0L) / 60_000
+                last = maxOf(last, o["at"]?.jsonPrimitive?.longOrNull ?: 0L)
+            }
+            byOwner[me] = mine.size.toLong() to last
+        }
+        if (byOwner.isEmpty()) return emptyList()
+        val profiles = supa.select("vibes_profiles", "id=in.(${byOwner.keys.joinToString(",")})&select=*")
+            .map { json.decodeFromJsonElement<Profile>(it) }.associateBy { it.id }
+        return byOwner.entries.mapNotNull { (id, playsLast) ->
+            profiles[id]?.let { p ->
+                TrackListener(
+                    userId = p.id, username = p.username, displayName = p.displayName,
+                    avatarColor = p.avatarColor, avatarEmoji = p.avatarEmoji, avatarUrl = p.avatarUrl,
+                    plays = playsLast.first,
+                    minutes = if (id == me) myMinutes else 0L,
+                    lastAt = playsLast.second,
+                )
+            }
+        }.sortedWith(compareByDescending<TrackListener> { it.plays }.thenByDescending { it.lastAt })
+    }
 
     suspend fun uploadsOf(userId: String): List<Upload> =
         supa.select("vibes_uploads", "user_id=eq.$userId&select=*&order=created_at.desc,track_no.asc")

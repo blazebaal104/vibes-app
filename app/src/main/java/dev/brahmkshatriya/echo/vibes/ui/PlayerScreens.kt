@@ -391,12 +391,12 @@ fun OwnTrackListenersCard(song: SongRef) {
         }
         Spacer(Modifier.height(10.dp))
         when {
-            failed -> Text("Statistiche ascoltatori non ancora attive sul server",
+            failed -> Text("Non riesco a caricare gli ascoltatori, riprova tra poco",
                 color = MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.bodyMedium)
             list == null -> Box(Modifier.fillMaxWidth().height(56.dp), contentAlignment = Alignment.Center) {
                 CircularProgressIndicator(modifier = Modifier.size(26.dp))
             }
-            list.isEmpty() -> Text("Nessuno ha ancora ascoltato questo brano. Condividilo!",
+            list.isEmpty() -> Text("Ancora nessun ascolto registrato per questo brano. Condividilo!",
                 color = MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.bodyMedium)
             else -> list.forEach { l ->
                 Row(
