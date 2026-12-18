@@ -125,23 +125,19 @@ jobs:
             TOKEN=$(curl -sS -H "Authorization: bearer $ACTIONS_ID_TOKEN_REQUEST_TOKEN" "$ACTIONS_ID_TOKEN_REQUEST_URL&audience=vibes-release" | jq -r .value)
             R=$(curl -sS --fail-with-body -X POST "$FN" -H "Authorization: Bearer $TOKEN" -H "Content-Type: application/json" -d "{\"version\":$N}")
             echo "function: ok"
-            APK_URL=$(echo "$R" | jq -r .apk); LATEST_URL=$(echo "$R" | jq -r .latest)
-            curl -sS --fail-with-body -X PUT "$APK_URL" -H "Content-Type: application/vnd.android.package-archive" -H "x-upsert: true" --data-binary @out/Vibes.apk
-            echo; echo "apk: uploaded"
-            PC_URL=$(echo "$R" | jq -r '.pc // empty')
-            PC_OK=false
-            # the PC build must never block the phone update
-            if [ -n "$PC_URL" ] && curl -sS --fail-with-body -X PUT "$PC_URL" -H "Content-Type: application/vnd.android.package-archive" -H "x-upsert: true" --data-binary @out/Vibes-pc.apk; then
-              PC_OK=true; echo; echo "pc apk: uploaded"
-            else
-              echo; echo "pc apk: NOT uploaded (phone update still published)"
-            fi
+            LATEST_URL=$(echo "$R" | jq -r .latest)
+            # The APKs are NOT uploaded to Supabase any more: they are already attached to this
+            # GitHub release (free, no size or traffic limit). Every version on Supabase filled the
+            # free 1 GB of storage and the project was blocked (18 Dec 2026). Only the tiny
+            # latest.json stays on Supabase, pointing to the GitHub files.
+            REL=https://github.com/${{ github.repository }}/releases/download/build-$N
+            PC_OK=true
             TITLE=$(jq -r '.title // "Aggiornamento"' RELEASE_NOTES.json 2>/dev/null || echo "Aggiornamento")
             NOTES=$(jq -c '.notes // []' RELEASE_NOTES.json 2>/dev/null || echo "[]")
             SIZE=$(stat -c %s out/Vibes.apk)
             jq -n --argjson code "$N" --arg name "1.0.$N" --arg title "$TITLE" --argjson notes "$NOTES" \
-              --arg apk "$PUB/Vibes-$N.apk" --argjson size "$SIZE" --arg date "$(date -u +%Y-%m-%dT%H:%M:%SZ)" \
-              --arg apkpc "$PUB/Vibes-pc-$N.apk" --argjson sizepc "$(stat -c %s out/Vibes-pc.apk)" \
+              --arg apk "$REL/Vibes.apk" --argjson size "$SIZE" --arg date "$(date -u +%Y-%m-%dT%H:%M:%SZ)" \
+              --arg apkpc "$REL/Vibes-pc.apk" --argjson sizepc "$(stat -c %s out/Vibes-pc.apk)" \
               --argjson pcok "$PC_OK" \
               '{versionCode:$code, versionName:$name, title:$title, notes:$notes, apk:$apk, size:$size, date:$date} + (if $pcok then {apk_pc:$apkpc, size_pc:$sizepc} else {} end)' > latest.json
             cat latest.json
@@ -217,23 +213,23 @@ jobs:
       - name: Publish Windows update
         if: steps.wait.outputs.ok == 'true'
         shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
         run: |
           set -e
           FN=https://kxgswrwitsedppjzcokh.supabase.co/functions/v1/vibes-release
           PUB=https://kxgswrwitsedppjzcokh.supabase.co/storage/v1/object/public/vibes-updates
           cd out
-          split -b 45m -d -a 1 Vibes-Setup.exe part
-          K=$(ls part* | wc -l)
+          # The installer goes on the GitHub release (one file, no limits), NOT on Supabase:
+          # 270 MB per version there filled the free storage and blocked the whole project.
+          gh release upload build-$N Vibes-Setup.exe --clobber -R ${{ github.repository }}
+          echo "installer attached to the GitHub release"
           TOKEN=$(curl -sS -H "Authorization: bearer $ACTIONS_ID_TOKEN_REQUEST_TOKEN" "$ACTIONS_ID_TOKEN_REQUEST_URL&audience=vibes-release" | jq -r .value)
-          R=$(curl -sS --fail-with-body -X POST "$FN" -H "Authorization: Bearer $TOKEN" -H "Content-Type: application/json" -d "{\"version\":$N,\"windows\":$K}")
-          for i in $(seq 0 $((K-1))); do
-            URL=$(echo "$R" | jq -r ".parts[$i]")
-            curl -sS --fail-with-body -X PUT "$URL" -H "Content-Type: application/octet-stream" -H "x-upsert: true" --data-binary @part$i > /dev/null
-            echo "part $i uploaded"
-          done
+          R=$(curl -sS --fail-with-body -X POST "$FN" -H "Authorization: Bearer $TOKEN" -H "Content-Type: application/json" -d "{\"version\":$N,\"windows\":1}")
           curl -sS --fail-with-body "$PUB/latest.json?t=$(date +%s)" -o latest.json
           if [ "$(jq -r .versionCode latest.json)" != "$N" ]; then echo "latest.json is for another build: not touching it"; exit 0; fi
-          PARTS=$(for i in $(seq 0 $((K-1))); do echo "$PUB/win/Vibes-win-$N.part$i"; done | jq -R . | jq -s -c .)
+          # one "part" = the whole installer (the PC updater joins the parts in order)
+          PARTS=$(jq -n -c --arg u "https://github.com/${{ github.repository }}/releases/download/build-$N/Vibes-Setup.exe" '[$u]')
           jq --argjson parts "$PARTS" --argjson size "$(stat -c %s Vibes-Setup.exe)" '. + {exe_parts: $parts, size_exe: $size}' latest.json > latest2.json
           cat latest2.json
           curl -sS --fail-with-body -X PUT "$(echo "$R" | jq -r .latest)" -H "Content-Type: application/json" -H "x-upsert: true" --data-binary @latest2.json
