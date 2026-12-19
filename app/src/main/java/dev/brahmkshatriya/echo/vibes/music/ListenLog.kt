@@ -21,6 +21,7 @@ import java.io.File
 import java.time.DayOfWeek
 import java.time.Instant
 import java.time.LocalDate
+import java.time.YearMonth
 import java.time.ZoneId
 import java.time.temporal.TemporalAdjusters
 
@@ -147,9 +148,22 @@ class ListenLog(context: Context, private val deezer: DeezerPublic) {
     private fun artistsOf(s: SongRef) = s.artist.split(", ").map { it.trim() }.filter { it.isNotBlank() }
 
     /** Summary of one week. Genres and artist pictures come from Deezer (cached). */
-    suspend fun summary(week: LocalDate): WeekSummary {
-        val from = week.atStartOfDay(zone).toInstant().toEpochMilli()
-        val to = week.plusWeeks(1).atStartOfDay(zone).toInstant().toEpochMilli()
+    suspend fun summary(week: LocalDate): WeekSummary = summarize(week, week.plusWeeks(1))
+
+    /** Summary of one calendar month (the mini Wrapped); weekStart is the 1st of the month. */
+    suspend fun summary(month: YearMonth): WeekSummary = summarize(month.atDay(1), month.plusMonths(1).atDay(1))
+
+    /** Finished months with listening, newest first: each one has its mini Wrapped. */
+    fun finishedMonths(): List<YearMonth> {
+        val now = YearMonth.now(zone)
+        return data.listens.map { YearMonth.from(Instant.ofEpochMilli(it.at).atZone(zone)) }.distinct()
+            .filter { it < now }.sortedDescending()
+    }
+
+    /** Everything heard from [start] (included) to [end] (excluded). */
+    private suspend fun summarize(start: LocalDate, end: LocalDate): WeekSummary {
+        val from = start.atStartOfDay(zone).toInstant().toEpochMilli()
+        val to = end.atStartOfDay(zone).toInstant().toEpochMilli()
         val list = data.listens.filter { it.at in from until to }
         val before = data.listens.filter { it.at < from }.flatMap { artistsOf(it.song) }.toSet()
 
@@ -189,7 +203,7 @@ class ListenLog(context: Context, private val deezer: DeezerPublic) {
 
         val days = list.map { Instant.ofEpochMilli(it.at).atZone(zone).toLocalDate() }.distinct().size
         return WeekSummary(
-            weekStart = week.toString(),
+            weekStart = start.toString(),
             minutes = (list.sumOf { it.ms } / 60_000).toInt(),
             plays = list.size,
             artists = artists,

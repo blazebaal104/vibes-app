@@ -101,6 +101,7 @@ fun StatsScreen() {
     val context = LocalContext.current
     val listens by VibesGraph.listens.listens.collectAsState()
     val weeks = remember(listens.size) { VibesGraph.listens.weeks() }
+    val months = remember(listens.size) { VibesGraph.listens.finishedMonths() }
     var current by remember { mutableStateOf<WeekSummary?>(null) }
     var records by remember { mutableStateOf<Records?>(null) }
     LaunchedEffect(listens.size) {
@@ -129,6 +130,7 @@ fun StatsScreen() {
             }
             // every published Vibes Wrapped stays here (WrappedEntryCard shows nothing before the first drop)
             item { WrappedEntryCard(Modifier.padding(horizontal = 16.dp, vertical = 8.dp)) }
+            if (months.isNotEmpty()) item { MonthWrappedShelf(months) }
             records?.takeIf { it.mostMinutes > 0 }?.let { r -> item { RecordsCard(r, Modifier.padding(16.dp)) } }
             val older = weeks.filter { it != VibesGraph.listens.thisWeek }
             if (older.isNotEmpty()) item { SectionTitle("Settimane precedenti") }
