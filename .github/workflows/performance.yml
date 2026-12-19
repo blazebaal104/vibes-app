@@ -24,7 +24,10 @@ jobs:
           sudo udevadm trigger --name-match=kvm
           chmod +x gradlew
       - name: Compile instrumentation
-        run: ./gradlew :macrobenchmark:assembleBenchmark :app:assembleBenchmark -PvibesPc=true --build-cache --no-configuration-cache
+        run: |
+          python3 tools/perf/fixtures.py
+          sed -i '/^        mavenCentral()/i\        maven("https://maven-central.storage-download.googleapis.com/maven2/")' settings.gradle.kts
+          ./gradlew :macrobenchmark:assembleBenchmark :app:assembleBenchmark -PvibesPc=true --build-cache --no-configuration-cache
       - name: Benchmark API 34
         uses: reactivecircus/android-emulator-runner@v2
         with:
@@ -36,7 +39,7 @@ jobs:
           emulator-options: -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim -no-snapshot -camera-back none
           script: |
             adb shell getprop ro.build.version.sdk
-            if test -f tools/perf/run.sh; then bash tools/perf/run.sh; else adb shell dumpsys display | grep -m1 DisplayDeviceInfo; fi
+            bash tools/perf/run.sh
       - uses: actions/upload-artifact@v4
         if: always()
         with:
