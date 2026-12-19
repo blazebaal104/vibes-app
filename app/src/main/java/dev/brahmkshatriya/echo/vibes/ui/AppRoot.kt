@@ -311,7 +311,7 @@ fun MainScaffold(pendingLink: MutableStateFlow<Uri?>) {
         val cur = nav.current
         val inGame = imeOpen || nav.playerOpen || cur is Route.Guess || cur is Route.BlindTest || cur is Route.Chat ||
                 cur is Route.EditProfile || cur is Route.AddFriend || cur is Route.DeezerLogin || cur is Route.Import ||
-                cur is Route.Stories || cur is Route.NewStory || cur is Route.StoryRecap || cur is Route.Layers || cur is Route.Publish
+                cur is Route.Stories || cur is Route.NewStory || cur is Route.StoryRecap || cur is Route.MonthWrapped || cur is Route.Layers || cur is Route.Publish
         AnimatedVisibility(
             !inGame, Modifier.align(Alignment.BottomCenter),
             enter = slideInVertically(tween(280)) { it } + fadeIn(tween(200)),
@@ -426,6 +426,7 @@ fun Screen(route: Route) {
         is Route.Stories -> StoryViewerScreen(route.userId)
         is Route.NewStory -> NewStoryScreen(route.song)
         is Route.StoryRecap -> StoryRecapScreen(route.month)
+        is Route.MonthWrapped -> MonthWrappedScreen(route.month)
         is Route.Follows -> FollowsScreen(route.userId, route.followers)
         Route.History -> HistoryScreen()
         Route.Activity -> ActivityScreen()

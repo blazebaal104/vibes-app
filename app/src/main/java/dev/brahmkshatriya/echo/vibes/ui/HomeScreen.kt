@@ -126,6 +126,8 @@ fun HomeScreen() {
             if (dev.brahmkshatriya.echo.vibes.music.WrappedSchedule.bannerLive()) item(key = "wrapped") {
                 WrappedEntryCard(Modifier.padding(horizontal = 16.dp, vertical = 8.dp))
             }
+            // first week of the month: the mini Wrapped of the month just finished
+            item(key = "month_wrapped") { MonthWrappedHomeCard(Modifier.padding(horizontal = 16.dp, vertical = 8.dp)) }
             item(key = "offline") { OfflineBanner() }
             item(key = "stories") { StoriesRow() }
             item(key = "releases") { FollowedReleasesShelf() }

@@ -52,6 +52,8 @@ sealed interface Route {
     data class Stories(val userId: String) : Route
     data class NewStory(val song: SongRef? = null) : Route
     data class StoryRecap(val month: String) : Route
+    /** Mini Wrapped of one month ("2026-11"). */
+    data class MonthWrapped(val month: String) : Route
     data class Follows(val userId: String, val followers: Boolean) : Route
     data object History : Route
     /** Who liked / saved your published songs. */
