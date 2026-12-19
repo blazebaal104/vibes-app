@@ -93,6 +93,14 @@ fun HomeScreen() {
             .onFailure { error = it.message; shelves = emptyList() }
     }
 
+    val drawn = PlatformUI.HomeDrawn.current
+    LaunchedEffect(shelves?.isNotEmpty() == true || recs.isNotEmpty() || recent.isNotEmpty()) {
+        if (shelves?.isNotEmpty() == true || recs.isNotEmpty() || recent.isNotEmpty()) {
+            androidx.compose.runtime.withFrameNanos { }
+            drawn()
+        }
+    }
+
     val greeting = when (Calendar.getInstance().get(Calendar.HOUR_OF_DAY)) {
         in 5..12 -> "Buongiorno"
         in 13..17 -> "Buon pomeriggio"

@@ -27,3 +27,5 @@ include(":app")
 include(":common")
 include(":deezer-extension")
 project(":deezer-extension").projectDir = file("deezer-extension/ext")
+
+include(":macrobenchmark")

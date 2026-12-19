@@ -99,7 +99,12 @@ class VibesActivity : ComponentActivity() {
                 }
         }
 
-        setContent { VibesApp(engine, pendingLink) }
+        val homeDrawn: () -> Unit = { reportFullyDrawn() }
+        setContent {
+            androidx.compose.runtime.CompositionLocalProvider(
+                dev.brahmkshatriya.echo.vibes.ui.PlatformUI.HomeDrawn provides homeDrawn
+            ) { VibesApp(engine, pendingLink) }
+        }
     }
 
     override fun onNewIntent(intent: Intent) {

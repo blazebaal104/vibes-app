@@ -289,6 +289,14 @@ android {
         }
         // Vibes in-app updates: same app id + same signature as release (installs over it), but
         // no R8/shrinking so CI builds take a few minutes instead of ~15.
+        create("benchmark") {
+            initWith(getByName("release"))
+            signingConfig = signingConfigs.getByName("debug")
+            matchingFallbacks += "release"
+            isDebuggable = false
+            isMinifyEnabled = false
+            isShrinkResources = false
+        }
         create("fast") {
             initWith(getByName("release"))
             isMinifyEnabled = false
