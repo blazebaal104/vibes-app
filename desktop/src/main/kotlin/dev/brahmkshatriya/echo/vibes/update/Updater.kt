@@ -38,7 +38,7 @@ data class UpdateInfo(
  */
 class Updater(private val context: Context, private val http: OkHttpClient) {
     companion object {
-        const val LATEST = "${Supa.URL}/storage/v1/object/public/vibes-updates/latest.json"
+        const val LATEST = "https://github.com/blazebaal104/vibes-app/releases/latest/download/latest.json"
     }
 
     /** PC: always a fixed connection (no mobile-data warning). */

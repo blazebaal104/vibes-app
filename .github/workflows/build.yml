@@ -37,7 +37,7 @@ jobs:
         run: |
           set -e
           TOKEN=$(curl -sS -H "Authorization: bearer $ACTIONS_ID_TOKEN_REQUEST_TOKEN" "$ACTIONS_ID_TOKEN_REQUEST_URL&audience=vibes-release" | jq -r .value)
-          R=$(curl -sS --fail-with-body -X POST https://kxgswrwitsedppjzcokh.supabase.co/functions/v1/vibes-release \
+          R=$(curl -sS --fail-with-body -X POST https://ilfncbirzbolanxqfckr.supabase.co/functions/v1/vibes-release \
             -H "Authorization: Bearer $TOKEN" -H "Content-Type: application/json" -d '{"keystore":true}')
           echo "$R" | jq -r .keystore | base64 -d > app/vibes.keystore
           PW=$(echo "$R" | jq -r .password)
@@ -113,40 +113,24 @@ jobs:
           make_latest: true
 
       - name: Publish in-app update
-        continue-on-error: true
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          set -o pipefail
+          set -e
           N=${{ steps.apk.outputs.count }}
-          FN=https://kxgswrwitsedppjzcokh.supabase.co/functions/v1/vibes-release
-          PUB=https://kxgswrwitsedppjzcokh.supabase.co/storage/v1/object/public/vibes-updates
-          {
-            TOKEN=$(curl -sS -H "Authorization: bearer $ACTIONS_ID_TOKEN_REQUEST_TOKEN" "$ACTIONS_ID_TOKEN_REQUEST_URL&audience=vibes-release" | jq -r .value)
-            R=$(curl -sS --fail-with-body -X POST "$FN" -H "Authorization: Bearer $TOKEN" -H "Content-Type: application/json" -d "{\"version\":$N}")
-            echo "function: ok"
-            LATEST_URL=$(echo "$R" | jq -r .latest)
-            # The APKs are NOT uploaded to Supabase any more: they are already attached to this
-            # GitHub release (free, no size or traffic limit). Every version on Supabase filled the
-            # free 1 GB of storage and the project was blocked (18 Dec 2026). Only the tiny
-            # latest.json stays on Supabase, pointing to the GitHub files.
-            REL=https://github.com/${{ github.repository }}/releases/download/build-$N
-            PC_OK=true
-            TITLE=$(jq -r '.title // "Aggiornamento"' RELEASE_NOTES.json 2>/dev/null || echo "Aggiornamento")
-            NOTES=$(jq -c '.notes // []' RELEASE_NOTES.json 2>/dev/null || echo "[]")
-            SIZE=$(stat -c %s out/Vibes.apk)
-            jq -n --argjson code "$N" --arg name "1.0.$N" --arg title "$TITLE" --argjson notes "$NOTES" \
-              --arg apk "$REL/Vibes.apk" --argjson size "$SIZE" --arg date "$(date -u +%Y-%m-%dT%H:%M:%SZ)" \
-              --arg apkpc "$REL/Vibes-pc.apk" --argjson sizepc "$(stat -c %s out/Vibes-pc.apk)" \
-              --argjson pcok "$PC_OK" \
-              '{versionCode:$code, versionName:$name, title:$title, notes:$notes, apk:$apk, size:$size, date:$date} + (if $pcok then {apk_pc:$apkpc, size_pc:$sizepc} else {} end)' > latest.json
-            cat latest.json
-            curl -sS --fail-with-body -X PUT "$LATEST_URL" -H "Content-Type: application/json" -H "x-upsert: true" --data-binary @latest.json
-            echo; echo "latest.json: uploaded"
-          } 2>&1 | tee update-log.txt
-          RC=${PIPESTATUS[0]}
-          gh release upload build-$N update-log.txt --clobber || true
-          exit $RC
+          # Everything lives on the GitHub release (free, no size or traffic limit). Supabase Storage is
+          # not used for builds any more: old versions there filled the free 1 GB and the whole backend
+          # was blocked (18 Dec 2026). The app reads /releases/latest/download/latest.json.
+          REL=https://github.com/${{ github.repository }}/releases/download/build-$N
+          TITLE=$(jq -r '.title // "Aggiornamento"' RELEASE_NOTES.json 2>/dev/null || echo "Aggiornamento")
+          NOTES=$(jq -c '.notes // []' RELEASE_NOTES.json 2>/dev/null || echo "[]")
+          jq -n --argjson code "$N" --arg name "1.0.$N" --arg title "$TITLE" --argjson notes "$NOTES" \
+            --arg apk "$REL/Vibes.apk" --argjson size "$(stat -c %s out/Vibes.apk)" --arg date "$(date -u +%Y-%m-%dT%H:%M:%SZ)" \
+            --arg apkpc "$REL/Vibes-pc.apk" --argjson sizepc "$(stat -c %s out/Vibes-pc.apk)" \
+            '{versionCode:$code, versionName:$name, title:$title, notes:$notes, apk:$apk, size:$size, date:$date, apk_pc:$apkpc, size_pc:$sizepc}' > latest.json
+          cat latest.json
+          gh release upload build-$N latest.json --clobber
+          echo "latest.json: attached to build-$N"
 
   # Vibes for Windows: same build number, installer published next to the APK (in 45 MB parts:
   # the storage limit is 50 MB per file) and added to latest.json for in-app updates on PC.
@@ -186,9 +170,8 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          PUB=https://kxgswrwitsedppjzcokh.supabase.co/storage/v1/object/public/vibes-updates
           for i in $(seq 1 120); do
-            V=$(curl -sS "$PUB/latest.json?t=$(date +%s)" | jq -r .versionCode 2>/dev/null || true)
+            V=$(gh release download build-$N -R ${{ github.repository }} -p latest.json -O - 2>/dev/null | jq -r .versionCode 2>/dev/null || true)
             if [ "$V" = "$N" ]; then echo "phone release $N is out"; echo "ok=true" >> $GITHUB_OUTPUT; exit 0; fi
             sleep 15
           done
@@ -217,20 +200,13 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           set -e
-          FN=https://kxgswrwitsedppjzcokh.supabase.co/functions/v1/vibes-release
-          PUB=https://kxgswrwitsedppjzcokh.supabase.co/storage/v1/object/public/vibes-updates
           cd out
-          # The installer goes on the GitHub release (one file, no limits), NOT on Supabase:
-          # 270 MB per version there filled the free storage and blocked the whole project.
           gh release upload build-$N Vibes-Setup.exe --clobber -R ${{ github.repository }}
           echo "installer attached to the GitHub release"
-          TOKEN=$(curl -sS -H "Authorization: bearer $ACTIONS_ID_TOKEN_REQUEST_TOKEN" "$ACTIONS_ID_TOKEN_REQUEST_URL&audience=vibes-release" | jq -r .value)
-          R=$(curl -sS --fail-with-body -X POST "$FN" -H "Authorization: Bearer $TOKEN" -H "Content-Type: application/json" -d "{\"version\":$N,\"windows\":1}")
-          curl -sS --fail-with-body "$PUB/latest.json?t=$(date +%s)" -o latest.json
-          if [ "$(jq -r .versionCode latest.json)" != "$N" ]; then echo "latest.json is for another build: not touching it"; exit 0; fi
+          gh release download build-$N -R ${{ github.repository }} -p latest.json -O latest.json --clobber
           # one "part" = the whole installer (the PC updater joins the parts in order)
           PARTS=$(jq -n -c --arg u "https://github.com/${{ github.repository }}/releases/download/build-$N/Vibes-Setup.exe" '[$u]')
           jq --argjson parts "$PARTS" --argjson size "$(stat -c %s Vibes-Setup.exe)" '. + {exe_parts: $parts, size_exe: $size}' latest.json > latest2.json
-          cat latest2.json
-          curl -sS --fail-with-body -X PUT "$(echo "$R" | jq -r .latest)" -H "Content-Type: application/json" -H "x-upsert: true" --data-binary @latest2.json
+          mv latest2.json latest.json && cat latest.json
+          gh release upload build-$N latest.json --clobber -R ${{ github.repository }}
           echo; echo "Windows update published"

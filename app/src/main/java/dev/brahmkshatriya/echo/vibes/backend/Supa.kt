@@ -49,8 +49,8 @@ import java.util.concurrent.atomic.AtomicInteger
 class Supa(context: Context) {
 
     companion object {
-        const val URL = "https://kxgswrwitsedppjzcokh.supabase.co"
-        const val KEY = "sb_publishable_Nry4enJeteEo6y1kIBzaLg_Z8jw2ivT"
+        const val URL = "https://ilfncbirzbolanxqfckr.supabase.co"
+        const val KEY = "sb_publishable_uwMqNKiUlrQc5xUZ51FU8Q_16G3dwOj"
         private const val TAG = "VibesSupa"
         val json = Json { ignoreUnknownKeys = true; explicitNulls = false; encodeDefaults = true }
         private val JSON_TYPE = "application/json".toMediaType()

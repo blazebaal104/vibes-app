@@ -38,12 +38,12 @@ data class UpdateInfo(
 }
 
 /**
- * In-app updates: every build of the repo publishes latest.json + the APK to Supabase Storage
- * (public bucket vibes-updates). On start Vibes compares versionCode with its own and offers the update.
+ * In-app updates: every build of the repo attaches latest.json + the APK to its GitHub release
+ * (marked latest, so /releases/latest/download/latest.json is always the newest). On start Vibes compares versionCode with its own and offers the update.
  */
 class Updater(private val context: Context, private val http: OkHttpClient) {
     companion object {
-        const val LATEST = "${Supa.URL}/storage/v1/object/public/vibes-updates/latest.json"
+        const val LATEST = "https://github.com/blazebaal104/vibes-app/releases/latest/download/latest.json"
     }
 
     sealed interface Phase {

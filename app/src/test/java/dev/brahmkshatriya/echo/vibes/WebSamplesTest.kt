@@ -14,7 +14,7 @@ import java.util.concurrent.TimeUnit
 class WebSamplesTest {
     private val http = OkHttpClient.Builder().callTimeout(40, TimeUnit.SECONDS).build()
     private val samples = WebSamples(http)
-    private fun online() = runCatching { InetAddress.getByName("kxgswrwitsedppjzcokh.supabase.co"); true }.getOrDefault(false)
+    private fun online() = runCatching { InetAddress.getByName("ilfncbirzbolanxqfckr.supabase.co"); true }.getOrDefault(false)
 
     @Test
     fun `catalog loads fast and every category has real musical samples`() = runBlocking {

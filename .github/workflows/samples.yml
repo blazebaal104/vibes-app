@@ -18,7 +18,7 @@ jobs:
         run: |
           # the Freesound key is handed out by the Vibes server only to this repo's verified CI job
           TOKEN=$(curl -sS -H "Authorization: bearer $ACTIONS_ID_TOKEN_REQUEST_TOKEN" "$ACTIONS_ID_TOKEN_REQUEST_URL&audience=vibes-release" | jq -r .value)
-          export FREESOUND_KEY=$(curl -sS --fail-with-body -X POST https://kxgswrwitsedppjzcokh.supabase.co/functions/v1/vibes-release \
+          export FREESOUND_KEY=$(curl -sS --fail-with-body -X POST https://ilfncbirzbolanxqfckr.supabase.co/functions/v1/vibes-release \
             -H "Authorization: Bearer $TOKEN" -H "Content-Type: application/json" -d '{"freesound":true}' | jq -r .key)
           echo "::add-mask::$FREESOUND_KEY"
           python3 tools/build_sample_catalog.py catalog.json
@@ -33,7 +33,7 @@ jobs:
         if: github.ref == 'refs/heads/main'
         run: |
           TOKEN=$(curl -sS -H "Authorization: bearer $ACTIONS_ID_TOKEN_REQUEST_TOKEN" "$ACTIONS_ID_TOKEN_REQUEST_URL&audience=vibes-release" | jq -r .value)
-          URL=$(curl -sS --fail-with-body -X POST https://kxgswrwitsedppjzcokh.supabase.co/functions/v1/vibes-release \
+          URL=$(curl -sS --fail-with-body -X POST https://ilfncbirzbolanxqfckr.supabase.co/functions/v1/vibes-release \
             -H "Authorization: Bearer $TOKEN" -H "Content-Type: application/json" -d '{"catalog":true}' | jq -r .catalog)
           curl -sS --fail-with-body -X PUT "$URL" -H "Content-Type: application/json" -H "x-upsert: true" --data-binary @catalog.json
           echo; echo "published $(jq '.items|length' catalog.json) samples"
