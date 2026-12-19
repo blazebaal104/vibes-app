@@ -26,7 +26,7 @@ patch("../VibesActivity", "class VibesActivity : ComponentActivity() {", """clas
         return super.dispatchKeyEvent(event)
     }
 """)
-patch("AppRoot", "LocalAppHolder.app = state", "LocalAppHolder.app = state\n    Fixture.nav = nav")
+patch("AppRoot", "LocalAppHolder.app = state", "LocalAppHolder.app = state\n    Fixture.attach(nav)")
 patch("AppRoot", "session == null -> AuthScreen()", "session == null -> MainScaffold(pendingLink)")
 patch("HomeScreen", "recs = runCatching", "recs = emptyList()", "\n")
 patch("HomeScreen", "runCatching { extId = app.engine.extensionId(); app.engine.home() }",

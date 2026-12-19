@@ -13,10 +13,13 @@ adb shell svc data disable
 adb logcat -v brief VibesPerf:I AndroidRuntime:E ActivityTaskManager:I '*:S' > perf-results/events.log &
 reader=$!
 trap 'kill "$server" "$reader" || true; tail -50 perf-results/events.log' EXIT
-./gradlew :macrobenchmark:connectedBenchmarkAndroidTest -PvibesPc=true --build-cache --no-configuration-cache
-adb pull /data/local/tmp/vibes-pss perf-results/pss
-adb pull /data/local/tmp/vibes-open perf-results/open
-cat perf-results/{open,pss}
+status=0
+./gradlew :macrobenchmark:connectedBenchmarkAndroidTest -PvibesPc=true --build-cache --no-configuration-cache || status=$?
+adb pull /data/local/tmp/vibes-pss perf-results/pss || true
+adb pull /data/local/tmp/vibes-open perf-results/open || true
+cat perf-results/{open,pss} || true
+find macrobenchmark/build -name "TEST-*.xml" -exec grep -E "failure message|error message" {} + | cut -c1-400 | head -20 || true
 find macrobenchmark/build -name '*benchmarkData.json' -exec cp {} perf-results/metrics.json \;
 test -s perf-results/metrics.json
-if test -f tools/perf/report.py; then python3 tools/perf/report.py; fi
+python3 tools/perf/report.py
+exit "$status"

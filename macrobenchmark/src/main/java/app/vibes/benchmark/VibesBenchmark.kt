@@ -83,10 +83,11 @@ class VibesBenchmark {
         var before = ""
         rule.measureRepeated(
             packageName = APP, metrics = listOf(FrameTimingMetric()),
-            compilationMode = CompilationMode.None(), startupMode = StartupMode.COLD,
+            compilationMode = CompilationMode.None(),
             iterations = 3,
             setupBlock = {
                 pressHome()
+                killProcess()
                 mark()
                 startActivityAndWait()
                 awaitLine("READY home")

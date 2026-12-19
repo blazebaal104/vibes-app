@@ -11,7 +11,15 @@ import kotlinx.coroutines.*
 
 /** Only referenced by the isolated workflow checkout. No credentials or real user data. */
 internal object Fixture {
-    lateinit var nav: Navigator
+    private lateinit var nav: Navigator
+    fun attach(value: Navigator) {
+        if (!::nav.isInitialized || nav !== value) {
+            nav = value
+            active = "home"
+            pending = "home"
+            start = SystemClock.elapsedRealtimeNanos()
+        }
+    }
     private var start = 0L
     private var pending = "home"
     private val lists = mutableMapOf<String, LazyListState>()

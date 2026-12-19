@@ -23,6 +23,7 @@ jobs:
           sudo udevadm control --reload-rules
           sudo udevadm trigger --name-match=kvm
           chmod +x gradlew
+      - run: python3 -m unittest discover tools/perf
       - name: Compile instrumentation
         run: |
           python3 tools/perf/fixtures.py
@@ -47,4 +48,5 @@ jobs:
           path: |
             macrobenchmark/build/outputs/connected_android_test_additional_output/
             perf-results/
+            macrobenchmark/build/outputs/androidTest-results/
           retention-days: 7
