@@ -23,6 +23,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.AddCircleOutline
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
+import androidx.compose.material.icons.automirrored.rounded.ArrowForward
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.Shuffle
 import androidx.compose.material.icons.rounded.PlayArrow
@@ -149,8 +150,16 @@ fun ArtistScreen(id: Long, name: String = "") {
                     onMore = { nav.share = ShareItem.Song(s) }, modifier = Modifier.enter(i))
             }
             if (albums.isNotEmpty()) {
-                item { SectionTitle("Discografia") }
-                item { AlbumCarousel(albums) }
+                // the carousel stops at 10 projects; "Mostra tutto" opens them all in one vertical list
+                val more = albums.size > DISCOGRAPHY_PREVIEW
+                item {
+                    SectionTitle("Discografia", action = if (more) "Mostra tutto" else null,
+                        onAction = { nav.open(Route.DzDiscography(id, title)) })
+                }
+                item {
+                    AlbumCarousel(albums.take(DISCOGRAPHY_PREVIEW),
+                        onShowAll = if (more) ({ nav.open(Route.DzDiscography(id, title)) }) else null)
+                }
             }
             if (related.isNotEmpty()) {
                 item { SectionTitle("Artisti simili") }
@@ -172,20 +181,71 @@ fun ArtistScreen(id: Long, name: String = "") {
     }
 }
 
+private const val DISCOGRAPHY_PREVIEW = 10
+
+private fun albumSubtitle(al: DeezerPublic.AlbumBrief, showArtist: Boolean) =
+    (if (showArtist) al.artist + " · " else "") + al.date.take(4) + " · " +
+            when (al.type) { "single" -> "Singolo"; "ep" -> "EP"; "compile" -> "Raccolta"; else -> "Album" }
+
 @Composable
-fun AlbumCarousel(albums: List<DeezerPublic.AlbumBrief>, showArtist: Boolean = false) {
+fun AlbumCarousel(albums: List<DeezerPublic.AlbumBrief>, showArtist: Boolean = false, onShowAll: (() -> Unit)? = null) {
     val nav = LocalApp.current.nav
     LazyRow(contentPadding = PaddingValues(horizontal = 16.dp), horizontalArrangement = Arrangement.spacedBy(14.dp)) {
         items(albums, key = { it.id }) { al ->
             Column(Modifier.width(140.dp).bouncy({ nav.open(Route.DzAlbum(al.id)) })) {
                 Cover(al.cover, Modifier.size(140.dp))
                 Text(al.title, style = MaterialTheme.typography.titleSmall, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(top = 6.dp))
-                Text(
-                    (if (showArtist) al.artist + " · " else "") + al.date.take(4) + " · " +
-                            when (al.type) { "single" -> "Singolo"; "ep" -> "EP"; "compile" -> "Raccolta"; else -> "Album" },
-                    style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1
-                )
+                Text(albumSubtitle(al, showArtist), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1)
             }
+        }
+        // last tile: open the whole discography
+        if (onShowAll != null) item(key = "show-all") {
+            Column(Modifier.width(140.dp).bouncy(onShowAll)) {
+                Box(Modifier.size(140.dp).clip(RoundedCornerShape(8.dp)).background(MaterialTheme.colorScheme.surfaceVariant), contentAlignment = Alignment.Center) {
+                    Icon(Icons.AutoMirrored.Rounded.ArrowForward, null, modifier = Modifier.size(40.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant)
+                }
+                Text("Mostra tutto", style = MaterialTheme.typography.titleSmall, maxLines = 1, modifier = Modifier.padding(top = 6.dp))
+            }
+        }
+    }
+}
+
+/** The artist's whole discography, newest first, scrolling vertically. */
+@Composable
+fun DiscographyScreen(id: Long, name: String = "") {
+    val app = LocalApp.current
+    val nav = app.nav
+    val cached = remember(id) { artistPageCache[id] }
+    var albums by remember { mutableStateOf(cached?.albums) }
+    LaunchedEffect(id) {
+        if (albums == null) albums = runCatching { VibesGraph.deezer.artistAlbums(id, name) }.getOrDefault(emptyList())
+    }
+    val list = albums
+    GradientBackground {
+        LazyColumn(contentPadding = ScreenPadding) {
+            item {
+                Row(Modifier.fillMaxWidth().statusBarsPadding().padding(horizontal = 4.dp, vertical = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+                    IconButton(onClick = { nav.back() }) { Icon(Icons.AutoMirrored.Rounded.ArrowBack, "Indietro") }
+                    Column(Modifier.weight(1f)) {
+                        Text("Discografia", style = MaterialTheme.typography.headlineSmall)
+                        if (name.isNotBlank()) Text(name + (list?.let { " · ${it.size} progetti" } ?: ""),
+                            style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    }
+                }
+            }
+            if (list == null) item { Box(Modifier.fillMaxWidth().padding(40.dp), contentAlignment = Alignment.Center) { androidx.compose.material3.CircularProgressIndicator() } }
+            else if (list.isEmpty()) item { EmptyState("💿", "Nessun progetto", "") }
+            itemsIndexed(list.orEmpty(), key = { _, al -> al.id }) { i, al ->
+                Row(Modifier.fillMaxWidth().enter(i).bouncy({ nav.open(Route.DzAlbum(al.id)) }).padding(horizontal = 16.dp, vertical = 8.dp),
+                    verticalAlignment = Alignment.CenterVertically) {
+                    Cover(al.cover, Modifier.size(72.dp), RoundedCornerShape(6.dp))
+                    Column(Modifier.weight(1f).padding(start = 14.dp)) {
+                        Text(al.title, style = MaterialTheme.typography.titleMedium, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                        Text(albumSubtitle(al, false), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1)
+                    }
+                }
+            }
+            item { Spacer(Modifier.height(110.dp)) }
         }
     }
 }
