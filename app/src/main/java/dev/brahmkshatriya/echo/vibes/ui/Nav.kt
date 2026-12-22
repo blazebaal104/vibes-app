@@ -48,6 +48,8 @@ sealed interface Route {
     data object Layers : Route
     data class DzArtist(val id: Long, val name: String = "") : Route
     data class DzAlbum(val id: Long) : Route
+    /** All of an artist's albums, singles and EPs in one vertical list. */
+    data class DzDiscography(val id: Long, val name: String = "") : Route
     data class DzPlaylist(val id: Long) : Route
     data class Stories(val userId: String) : Route
     data class NewStory(val song: SongRef? = null) : Route
