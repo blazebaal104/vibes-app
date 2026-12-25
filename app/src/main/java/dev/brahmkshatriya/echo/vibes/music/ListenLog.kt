@@ -5,6 +5,7 @@ import dev.brahmkshatriya.echo.vibes.backend.RankedArtist
 import dev.brahmkshatriya.echo.vibes.backend.RankedName
 import dev.brahmkshatriya.echo.vibes.backend.RankedSong
 import dev.brahmkshatriya.echo.vibes.backend.Records
+import dev.brahmkshatriya.echo.vibes.backend.RediscoveredArtist
 import dev.brahmkshatriya.echo.vibes.backend.SongRef
 import dev.brahmkshatriya.echo.vibes.backend.Supa
 import dev.brahmkshatriya.echo.vibes.backend.WeekSummary
@@ -51,6 +52,10 @@ private data class LogFile(
  * so minutes, top songs, top artists and records are honest. Weekly stats are computed from this.
  */
 class ListenLog(context: Context, private val deezer: DeezerPublic) {
+    private companion object {
+        const val REDISCOVER_MIN_MS = 10 * 60_000L
+        const val REDISCOVER_GAP_MS = 45 * 86_400_000L
+    }
     private val file = File(context.filesDir, "vibes_listens.json")
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val json = Supa.json
@@ -201,6 +206,31 @@ class ListenLog(context: Context, private val deezer: DeezerPublic) {
         genreSongs.forEach { (_, ls) -> genreOf(ls.first().song)?.let { g -> genreMs[g] = (genreMs[g] ?: 0) + ls.sumOf { it.ms } } }
         val genres = genreMs.entries.sortedByDescending { it.value }.take(5).map { RankedName(it.key, (it.value / 60_000).toInt()) }
 
+        // Rediscovered artists: 10+ minutes in this period, and before their first listen here more
+        // than 45 days had gone by since the last time you heard them (new artists don't count).
+        val firstIn = mutableMapOf<String, Long>()
+        list.forEach { l -> artistsOf(l.song).firstOrNull()?.let { a -> if (l.at < (firstIn[a] ?: Long.MAX_VALUE)) firstIn[a] = l.at } }
+        val lastBefore = mutableMapOf<String, Long>()
+        data.listens.forEach { l ->
+            if (l.at < from) artistsOf(l.song).forEach { a -> if (a in artistMs && l.at > (lastBefore[a] ?: 0L)) lastBefore[a] = l.at }
+        }
+        val rediscovered = artistMs.entries
+            .filter { (a, ms) ->
+                val last = lastBefore[a]; val first = firstIn[a]
+                ms >= REDISCOVER_MIN_MS && last != null && first != null && first - last >= REDISCOVER_GAP_MS
+            }
+            .sortedByDescending { it.value }.take(5)
+            .map { (a, ms) ->
+                val last = lastBefore.getValue(a)
+                val known = byId.values.firstOrNull { it.first.name.equals(a, true) }?.first
+                val pic = known?.picture ?: known?.id?.takeIf { it > 0 }?.let { artistPicture(it) } ?: artistImage(a)
+                RediscoveredArtist(
+                    RankedArtist(known?.name ?: a, pic, (ms / 60_000).toInt(), id = known?.id?.takeIf { it > 0 }, userId = known?.userId),
+                    lastHeard = Instant.ofEpochMilli(last).atZone(zone).toLocalDate().toString(),
+                    daysAway = ((firstIn.getValue(a) - last) / 86_400_000L).toInt(),
+                )
+            }
+
         val days = list.map { Instant.ofEpochMilli(it.at).atZone(zone).toLocalDate() }.distinct().size
         return WeekSummary(
             weekStart = start.toString(),
@@ -212,6 +242,7 @@ class ListenLog(context: Context, private val deezer: DeezerPublic) {
             genres = genres,
             newArtists = artistMs.keys.count { it !in before },
             activeDays = days,
+            rediscovered = rediscovered,
         )
     }
 

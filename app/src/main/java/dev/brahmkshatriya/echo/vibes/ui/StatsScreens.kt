@@ -69,6 +69,10 @@ import java.time.format.DateTimeFormatter
 import java.util.Locale
 
 private val itDay = DateTimeFormatter.ofPattern("d MMM", Locale.ITALIAN)
+private val itLong = DateTimeFormatter.ofPattern("d MMMM yyyy", Locale.ITALIAN)
+
+/** "3 ottobre 2026" from an ISO date. */
+private fun lastHeardLabel(iso: String): String = runCatching { itLong.format(LocalDate.parse(iso)) }.getOrDefault(iso)
 private val itLongDay = DateTimeFormatter.ofPattern("EEEE d MMMM", Locale.ITALIAN)
 
 fun weekLabel(start: String): String = runCatching {
@@ -210,6 +214,30 @@ fun WeekFull(w: WeekSummary, index: Int, inset: Boolean = true) {
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
             StatTile("Giorni di ascolto", "${w.activeDays}/7", LocalVibes.current.cardHigh, Modifier.weight(1f))
             StatTile("Artisti nuovi", fmtInt(w.newArtists), LocalVibes.current.cardHigh, Modifier.weight(1f))
+        }
+
+        // ---- rediscovered artists ("da quanto tempo!")
+        if (w.rediscovered.isNotEmpty()) StatCard("Artisti riscoperti") {
+            val reNav = LocalApp.current.nav
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                w.rediscovered.forEach { r ->
+                    Row(
+                        Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp))
+                            .clickable(enabled = r.artist.id != null || r.artist.userId != null) { openRanked(reNav, r.artist) }
+                            .padding(vertical = 4.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Cover(r.artist.image, Modifier.size(56.dp), CircleShape)
+                        Spacer(Modifier.width(12.dp))
+                        Column(Modifier.weight(1f)) {
+                            Text("Da quanto tempo! Hai riscoperto ${r.artist.name}", style = MaterialTheme.typography.titleSmall,
+                                maxLines = 2, overflow = TextOverflow.Ellipsis)
+                            Text("L'ultimo ascolto era stato il ${lastHeardLabel(r.lastHeard)} · ${fmtInt(r.artist.minutes)} min ora",
+                                style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        }
+                    }
+                }
+            }
         }
 
         // ---- top songs
@@ -361,6 +389,9 @@ private fun highlight(w: WeekSummary): Pair<String, String>? {
     return when {
         top != null && top.plays >= 10 -> "🔁" to "Non riesci a staccarti da \"${top.song.title}\": ${top.plays} ascolti in una settimana."
         w.newArtists >= 5 -> "🧭" to "Hai scoperto ${w.newArtists} artisti nuovi."
+        w.rediscovered.isNotEmpty() -> w.rediscovered.first().let { r ->
+            "👋" to "Da quanto tempo! Hai riscoperto ${r.artist.name}: l'ultimo ascolto era stato il ${lastHeardLabel(r.lastHeard)}."
+        }
         w.activeDays == 7 -> "🔥" to "Musica ogni giorno della settimana, 7 su 7."
         w.minutes >= 600 -> "⏱️" to "Più di ${w.minutes / 60} ore di musica in 7 giorni."
         top != null -> "🎧" to "Il brano della settimana è \"${top.song.title}\"."

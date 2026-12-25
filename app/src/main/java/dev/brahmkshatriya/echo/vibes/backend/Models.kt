@@ -140,7 +140,13 @@ data class WeekSummary(
     val genres: List<RankedName> = emptyList(),
     val newArtists: Int = 0,
     val activeDays: Int = 0,
+    /** Artists heard again (10+ minutes) after more than 45 days without them. */
+    val rediscovered: List<RediscoveredArtist> = emptyList(),
 )
+
+/** An artist you came back to: [lastHeard] is the ISO date of the last listen before the comeback. */
+@Serializable
+data class RediscoveredArtist(val artist: RankedArtist, val lastHeard: String, val daysAway: Int = 0)
 
 @Serializable
 data class Records(
