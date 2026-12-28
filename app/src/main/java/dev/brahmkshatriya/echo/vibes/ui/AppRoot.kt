@@ -415,6 +415,7 @@ fun Screen(route: Route) {
         is Route.SharedPlaylist -> SharedPlaylistScreen(route.id, route.collab)
         is Route.Guess -> GuessGameScreen(route.lobbyId, route.source)
         Route.Stats -> StatsScreen()
+        Route.AllWeeks -> AllWeeksScreen()
         Route.Studio -> StudioScreen()
         Route.Publish -> PublishScreen()
         Route.Samples -> SamplesScreen()

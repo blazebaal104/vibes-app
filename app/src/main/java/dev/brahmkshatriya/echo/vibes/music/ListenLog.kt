@@ -54,6 +54,8 @@ private data class LogFile(
 class ListenLog(context: Context, private val deezer: DeezerPublic) {
     private companion object {
         const val REDISCOVER_MIN_MS = 10 * 60_000L
+        /** Most songs of one week/month looked up for "Il tuo genere" (each is looked up once, then cached). */
+        const val GENRE_SONGS_MAX = 150
         const val REDISCOVER_GAP_MS = 45 * 86_400_000L
     }
     private val file = File(context.filesDir, "vibes_listens.json")
@@ -155,6 +157,12 @@ class ListenLog(context: Context, private val deezer: DeezerPublic) {
     /** Summary of one week. Genres and artist pictures come from Deezer (cached). */
     suspend fun summary(week: LocalDate): WeekSummary = summarize(week, week.plusWeeks(1))
 
+    /**
+     * The same week without the genres (no Deezer genre lookups): for the list of past weeks and to
+     * show the page at once, the genres are filled in a moment later by [summary].
+     */
+    suspend fun summaryQuick(week: LocalDate): WeekSummary = summarize(week, week.plusWeeks(1), withGenres = false)
+
     /** Summary of one calendar month (the mini Wrapped); weekStart is the 1st of the month. */
     suspend fun summary(month: YearMonth): WeekSummary = summarize(month.atDay(1), month.plusMonths(1).atDay(1))
 
@@ -166,7 +174,7 @@ class ListenLog(context: Context, private val deezer: DeezerPublic) {
     }
 
     /** Everything heard from [start] (included) to [end] (excluded). */
-    private suspend fun summarize(start: LocalDate, end: LocalDate): WeekSummary {
+    private suspend fun summarize(start: LocalDate, end: LocalDate, withGenres: Boolean = true): WeekSummary {
         val from = start.atStartOfDay(zone).toInstant().toEpochMilli()
         val to = end.atStartOfDay(zone).toInstant().toEpochMilli()
         val list = data.listens.filter { it.at in from until to }
@@ -201,10 +209,19 @@ class ListenLog(context: Context, private val deezer: DeezerPublic) {
             RankedName(ls.first().ctx!!, (ls.sumOf { it.ms } / 60_000).toInt(), ls.first().ctxCover, ls.first().ctxId)
         }.sortedByDescending { it.minutes }.take(5)
 
+        // Genres: before, only the 25 most played songs counted, so a genre heard over many different
+        // songs (an album, a long playlist) could vanish while one heard twice showed up. Now every
+        // song with at least half a minute counts (lookups are cached, so it is slow only the first time).
         val genreMs = mutableMapOf<String, Long>()
-        val genreSongs = list.groupBy { it.song.key }.entries.sortedByDescending { e -> e.value.sumOf { it.ms } }.take(25)
-        genreSongs.forEach { (_, ls) -> genreOf(ls.first().song)?.let { g -> genreMs[g] = (genreMs[g] ?: 0) + ls.sumOf { it.ms } } }
-        val genres = genreMs.entries.sortedByDescending { it.value }.take(5).map { RankedName(it.key, (it.value / 60_000).toInt()) }
+        val genreSongs = list.groupBy { it.song.key }.entries
+            .map { e -> e.value.first().song to e.value.sumOf { it.ms } }
+            .filter { it.second >= 30_000 }
+            .sortedByDescending { it.second }.take(if (withGenres) GENRE_SONGS_MAX else 0)
+        genreSongs.forEach { (song, ms) -> genreOf(song)?.let { g -> genreMs[g] = (genreMs[g] ?: 0) + ms } }
+        // the share is over ALL the minutes with a known genre (it was over the top 5 only, which
+        // inflated the small ones)
+        val genreTotalMin = (genreMs.values.sum() / 60_000).toInt()
+        val genres = genreMs.entries.sortedByDescending { it.value }.take(6).map { RankedName(it.key, (it.value / 60_000).toInt()) }
 
         // Rediscovered artists: 10+ minutes in this period, and before their first listen here more
         // than 45 days had gone by since the last time you heard them (new artists don't count).
@@ -240,6 +257,7 @@ class ListenLog(context: Context, private val deezer: DeezerPublic) {
             songs = bySong.take(10),
             playlists = playlists,
             genres = genres,
+            genreMinutes = genreTotalMin,
             newArtists = artistMs.keys.count { it !in before },
             activeDays = days,
             rediscovered = rediscovered,
@@ -314,15 +332,28 @@ class ListenLog(context: Context, private val deezer: DeezerPublic) {
 
     /** Main genre of a song (cached; also used by Vibes Wrapped). */
     suspend fun genreOf(s: SongRef): String? {
-        val trackId = if (s.ext == MusicEngine.DEEZER && s.id.all(Char::isDigit)) s.id else null
-        val cacheKey = "t:" + (trackId ?: (s.title + "|" + s.artist))
+        val trackId = if (s.ext == MusicEngine.DEEZER && s.id.isNotEmpty() && s.id.all(Char::isDigit)) s.id.toLongOrNull() else null
+        // "g2:" and not "t:": the old cache remembered every refused Deezer request as "no genre" and
+        // songs without a 30 s preview were looked up BY NAME (often a cover or karaoke version, with
+        // another genre). Starting a fresh cache lets the stats heal by themselves.
+        val cacheKey = "g2:" + (trackId?.toString() ?: (s.title + "|" + s.artist))
         data.genres[cacheKey]?.let { return it.ifBlank { null } }
-        val g = runCatching {
-            val t = trackId?.let { deezer.track(it) } ?: deezer.match(s.title, s.artist)
-            t?.let { deezer.trackGenre(it.id) }
+        // the album id travels with the song (Deezer tracks): one lookup per ALBUM instead of two per
+        // song, so a whole album or a long playlist doesn't hit Deezer's 50-requests-per-5-s limit
+        val albumId = if (trackId != null && s.data != null)
+            runCatching { s.toTrack().album?.id }.getOrNull()?.takeIf { it.isNotEmpty() && it.all(Char::isDigit) }?.toLongOrNull()
+        else null
+        albumId?.let { a -> data.genres["ga:$a"]?.let { g -> edit { it.copy(genres = it.genres + (cacheKey to g)) }; return g.ifBlank { null } } }
+        val g: String? = runCatching {
+            if (albumId != null) return@runCatching deezer.albumGenreOrUnknown(albumId)
+            // a Deezer song: its own id, never a search by name
+            val id = trackId ?: deezer.matchStrict(s.title, s.artist) ?: return@runCatching ""
+            deezer.trackGenreOrUnknown(id)
         }.getOrNull()
-        edit { it.copy(genres = it.genres + (cacheKey to (g ?: ""))) }
-        return g
+        if (g != null && albumId != null) edit { it.copy(genres = it.genres + ("ga:$albumId" to g)) }
+        // null = Deezer couldn't be asked now (network / quota): don't remember it, try next time
+        if (g != null) edit { it.copy(genres = it.genres + (cacheKey to g)) }
+        return g?.ifBlank { null }
     }
 }
 

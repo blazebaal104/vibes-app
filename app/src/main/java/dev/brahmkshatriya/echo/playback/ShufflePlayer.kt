@@ -471,6 +471,7 @@ class ShufflePlayer(
         clearErrorBeforeQueueReplace()
         original = listOf(mediaItem)
         backStack.clear()
+        contextAll = emptyList()   // the playlist behind the OLD queue (see reconstituteFromBackStack)
         markQueueReplaced()
         player.setMediaItem(mediaItem)
     }
@@ -479,6 +480,7 @@ class ShufflePlayer(
         clearErrorBeforeQueueReplace()
         original = listOf(mediaItem)
         backStack.clear()
+        contextAll = emptyList()   // the playlist behind the OLD queue (see reconstituteFromBackStack)
         markQueueReplaced()
         player.setMediaItem(mediaItem, resetPosition)
     }
@@ -487,6 +489,7 @@ class ShufflePlayer(
         clearErrorBeforeQueueReplace()
         original = listOf(mediaItem)
         backStack.clear()
+        contextAll = emptyList()   // the playlist behind the OLD queue (see reconstituteFromBackStack)
         markQueueReplaced()
         player.setMediaItem(mediaItem, startPositionMs)
     }
@@ -495,6 +498,7 @@ class ShufflePlayer(
         clearErrorBeforeQueueReplace()
         original = mediaItems
         backStack.clear()
+        contextAll = emptyList()   // the playlist behind the OLD queue (see reconstituteFromBackStack)
         markQueueReplaced()
         player.setMediaItems(mediaItems)
     }
@@ -503,6 +507,7 @@ class ShufflePlayer(
         clearErrorBeforeQueueReplace()
         original = mediaItems
         backStack.clear()
+        contextAll = emptyList()   // the playlist behind the OLD queue (see reconstituteFromBackStack)
         markQueueReplaced()
         player.setMediaItems(mediaItems, resetPosition)
     }
@@ -1016,15 +1021,38 @@ class ShufflePlayer(
     private fun maybeReconstituteForRepeatAll() {
         if (repeatMode == Player.REPEAT_MODE_ALL &&
             currentMediaItemIndex >= mediaItemCount - 1 &&
-            backStack.isNotEmpty()
+            (backStack.isNotEmpty() || loopFromContext() != null)
         ) reconstituteFromBackStack()
     }
 
+    /**
+     * Vibes: what "repeat all" must play after the last song when a whole playlist/album was started
+     * ([contextAll]): the playlist again FROM ITS FIRST SONG, in order. Null = use the back-stack.
+     *
+     * ⚠️ WHY: the back-stack only holds the songs played since the tap. Starting an album from its
+     * 7th song (or tapping its last song) the loop restarted from the 7th
+     * song, or kept repeating the last one ("finito l'album riparte dalla 7a traccia oppure ripete a
+     * loop l'ultima"). Shuffled queues keep the back-stack: there "the playlist again" is what was played.
+     */
+    private fun loopFromContext(): List<MediaItem>? {
+        val ctx = contextAll
+        val current = player.currentMediaItem ?: return null
+        if (isShuffled || ctx.size < 2) return null
+        val ctxIds = ctx.mapTo(HashSet()) { it.mediaId }
+        if (current.mediaId !in ctxIds && backStack.none { it.mediaId in ctxIds }) return null
+        val loop = ctx.toMutableList()
+        // the song playing now is the end of this round: it comes back at its own place next round
+        val i = loop.indexOfLast { it.mediaId == current.mediaId }
+        if (i >= 0) loop.removeAt(i)
+        // songs queued by hand (not in the playlist) stay in the loop, after it
+        return loop + backStack.filter { it.mediaId !in ctxIds }
+    }
+
     private fun reconstituteFromBackStack() {
-        if (backStack.isEmpty()) return
-        val items = backStack.toMutableList()
+        val items = loopFromContext() ?: backStack.toMutableList()
         backStack.clear()
-        addMediaItems(mediaItemCount, items)
+        if (items.isEmpty()) return
+        addMediaItems(mediaItemCount, items.toMutableList())
     }
 
     override fun setRepeatMode(repeatMode: Int) {

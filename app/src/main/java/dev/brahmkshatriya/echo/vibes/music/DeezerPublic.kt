@@ -159,10 +159,40 @@ class DeezerPublic(private val http: OkHttpClient) {
     }
 
     /** Main genre of a track, from its album ("Rap/Hip Hop", "Pop", …). */
-    suspend fun trackGenre(trackId: Long): String? {
-        val albumId = get("https://api.deezer.com/track/$trackId")?.get("album")?.jsonObject?.get("id")?.jsonPrimitive?.longOrNull ?: return null
-        val album = get("https://api.deezer.com/album/$albumId") ?: return null
-        return album["genres"]?.jsonObject?.get("data")?.jsonArray?.firstOrNull()?.jsonObject?.get("name")?.jsonPrimitive?.contentOrNull
+    suspend fun trackGenre(trackId: Long): String? = trackGenreOrUnknown(trackId)?.ifBlank { null }
+
+    /**
+     * Genre of a Deezer track (from its album). Three answers, because the stats must not mix
+     * them up: null = Deezer could not be asked right now (network, "quota exceeded"): try again
+     * later, never remember it; "" = Deezer really has no genre for it; otherwise the genre.
+     * Before, every refused request was remembered as "no genre" forever, so many songs never
+     * counted in "Il tuo genere".
+     */
+    suspend fun trackGenreOrUnknown(trackId: Long): String? {
+        val t = getPatient("https://api.deezer.com/track/$trackId") ?: return null
+        if (t["error"] != null) return ""
+        val albumId = (t["album"] as? JsonObject)?.get("id")?.jsonPrimitive?.longOrNull ?: return ""
+        return albumGenreOrUnknown(albumId)
+    }
+
+    /** Same three answers as [trackGenreOrUnknown], for an album. */
+    suspend fun albumGenreOrUnknown(albumId: Long): String? {
+        val a = getPatient("https://api.deezer.com/album/$albumId") ?: return null
+        if (a["error"] != null) return ""
+        val first = ((a["genres"] as? JsonObject)?.get("data") as? kotlinx.serialization.json.JsonArray)?.firstOrNull() as? JsonObject
+        return first?.get("name")?.jsonPrimitive?.contentOrNull.orEmpty()
+    }
+
+    /** Deezer id of the track [title] by [artist], only if the artist really matches (no covers / karaoke). */
+    suspend fun matchStrict(title: String, artist: String): Long? {
+        fun n(s: String) = java.text.Normalizer.normalize(s.lowercase(), java.text.Normalizer.Form.NFD)
+            .replace(Regex("\\p{M}+"), "").replace(Regex("[^a-z0-9]+"), "")
+        val clean = title.replace(Regex("""\s*[\(\[].*?[\)\]]"""), "").replace(Regex("""\s+-\s+.*$"""), "").trim()
+        val firstArtist = artist.split(",", "&", " feat", " ft.").first().trim()
+        if (clean.isBlank() || firstArtist.isBlank()) return null
+        val want = n(firstArtist)
+        return searchAny("artist:\"$firstArtist\" track:\"$clean\"", 5)
+            .firstOrNull { n(it.artist).let { a -> a.isNotEmpty() && (a.contains(want) || want.contains(a)) } }?.id
     }
 
     suspend fun artistTop(artistId: Long, limit: Int = 10): List<GameTrack> =
