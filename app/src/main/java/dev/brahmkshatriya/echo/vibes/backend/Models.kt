@@ -138,6 +138,8 @@ data class WeekSummary(
     val songs: List<RankedSong> = emptyList(),
     val playlists: List<RankedName> = emptyList(),
     val genres: List<RankedName> = emptyList(),
+    /** Minutes of the period with a known genre: the genre percentages are shares of this. */
+    val genreMinutes: Int = 0,
     val newArtists: Int = 0,
     val activeDays: Int = 0,
     /** Artists heard again (10+ minutes) after more than 45 days without them. */

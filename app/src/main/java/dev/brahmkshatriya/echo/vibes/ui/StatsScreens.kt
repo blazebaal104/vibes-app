@@ -109,8 +109,10 @@ fun StatsScreen() {
     var current by remember { mutableStateOf<WeekSummary?>(null) }
     var records by remember { mutableStateOf<Records?>(null) }
     LaunchedEffect(listens.size) {
-        current = runCatching { VibesGraph.listens.summary(VibesGraph.listens.thisWeek) }.getOrNull()
+        // the page at once, the genres a moment later (they may need a few Deezer lookups the first time)
+        if (current == null) current = runCatching { VibesGraph.listens.summaryQuick(VibesGraph.listens.thisWeek) }.getOrNull()
         records = runCatching { VibesGraph.listens.records() }.getOrNull()
+        runCatching { VibesGraph.listens.summary(VibesGraph.listens.thisWeek) }.getOrNull()?.let { current = it }
     }
 
     Box(Modifier.fillMaxWidth().screenBg()) {
@@ -138,7 +140,41 @@ fun StatsScreen() {
             records?.takeIf { it.mostMinutes > 0 }?.let { r -> item { RecordsCard(r, Modifier.padding(16.dp)) } }
             val older = weeks.filter { it != VibesGraph.listens.thisWeek }
             if (older.isNotEmpty()) item { SectionTitle("Settimane precedenti") }
-            items(older.size) { i -> PastWeek(older[i], i + 1) }
+            items(minOf(older.size, PAST_WEEKS_SHOWN)) { i -> PastWeek(older[i], i + 1) }
+            // idea from a user: the other weeks on a page of their own, back to the first one
+            if (older.size > PAST_WEEKS_SHOWN) item {
+                Box(Modifier.fillMaxWidth().padding(16.dp, 8.dp), contentAlignment = Alignment.Center) {
+                    androidx.compose.material3.OutlinedButton(onClick = { nav.open(Route.AllWeeks) }) {
+                        Text("Mostra tutte (${older.size})")
+                    }
+                }
+            }
+        }
+    }
+}
+
+private const val PAST_WEEKS_SHOWN = 5
+
+/** Every week you listened to, newest first, since your first one on Vibes. */
+@Composable
+fun AllWeeksScreen() {
+    val nav = LocalApp.current.nav
+    val listens by VibesGraph.listens.listens.collectAsState()
+    val older = remember(listens.size) { VibesGraph.listens.weeks().filter { it != VibesGraph.listens.thisWeek } }
+    Box(Modifier.fillMaxWidth().screenBg()) {
+        LazyColumn(contentPadding = ScreenPadding) {
+            item {
+                Row(Modifier.statusBarsPadding().padding(4.dp).fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                    IconButton(onClick = { nav.back() }) { Icon(Icons.AutoMirrored.Rounded.ArrowBack, "Indietro") }
+                    Text("Tutte le settimane", style = MaterialTheme.typography.titleLarge, modifier = Modifier.weight(1f))
+                }
+                Text(
+                    if (older.isEmpty()) "Nessuna settimana passata, per ora." else "${older.size} settimane di ascolto, dalla più recente alla prima.",
+                    style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.padding(horizontal = 16.dp).padding(bottom = 8.dp)
+                )
+            }
+            items(older.size, key = { older[it].toString() }) { i -> PastWeek(older[i], i + 1) }
         }
     }
 }
@@ -155,7 +191,9 @@ private fun shareText(w: WeekSummary): String = buildString {
 private fun PastWeek(week: LocalDate, index: Int) {
     var summary by remember { mutableStateOf<WeekSummary?>(null) }
     var open by remember { mutableStateOf(false) }
-    LaunchedEffect(week) { summary = runCatching { VibesGraph.listens.summary(week) }.getOrNull() }
+    // the closed card needs no genres; opening it loads the full week (genres included)
+    LaunchedEffect(week) { summary = runCatching { VibesGraph.listens.summaryQuick(week) }.getOrNull() }
+    LaunchedEffect(week, open) { if (open) runCatching { VibesGraph.listens.summary(week) }.getOrNull()?.let { summary = it } }
     val w = summary ?: return
     val (a, b) = palette(index)
     Column(Modifier.padding(horizontal = 16.dp, vertical = 6.dp).enter(index)) {
@@ -288,7 +326,8 @@ fun WeekFull(w: WeekSummary, index: Int, inset: Boolean = true) {
 
         // ---- genre
         if (w.genres.isNotEmpty()) {
-            val total = w.genres.sumOf { it.minutes }.coerceAtLeast(1)
+            // share of all the minutes with a known genre (older summaries: of the genres shown)
+            val total = w.genreMinutes.takeIf { it > 0 }?.coerceAtLeast(w.genres.sumOf { it.minutes }) ?: w.genres.sumOf { it.minutes }.coerceAtLeast(1)
             // tap a genre: its sub-genres (trap, drill, jazz rap…) from what you listened to
             var openGenre by remember { mutableStateOf<String?>(null) }
             openGenre?.let { gname -> SubgenresDialog(w.weekStart, gname) { openGenre = null } }

@@ -782,7 +782,7 @@ fun SamplesScreen() {
         val full = bpm.start <= 60f && bpm.endInclusive >= 180f
         val list: List<SampleRow> = when (source) {
             0 -> runCatching {
-                VibesGraph.webSamples.search(q, recordCat, kind?.let { it == "loop" }, if (full) null else bpm.start.toInt()..bpm.endInclusive.toInt(), key)
+                VibesGraph.webSamples.search(q, recordCat, kind?.let { it == "loop" }, if (full) null else bpm.start.toInt()..bpm.endInclusive.toInt(), key, genre)
             }.onFailure { loadError = "Non riesco a caricare i sample: controlla la connessione" }.getOrDefault(emptyList()).map { w ->
                 SampleRow(w.id, w.name, listOfNotNull(w.pack.ifBlank { null }, w.seconds?.let { "${it}s" }).joinToString(" · "),
                     w.url, w.bpm, w.key, loop = w.loop)

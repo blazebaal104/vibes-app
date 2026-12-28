@@ -60,7 +60,7 @@ class WebSamples(private val http: OkHttpClient) {
     /** Categories in the order the catalog was built. */
     val categories: List<Pair<String, String>>
         get() = (catalog?.items?.map { it.category }?.distinct() ?: listOf(
-            "Piano", "Chitarra", "Voci", "Pad", "Synth", "Archi", "Fiati", "Soul & Jazz", "Lo-fi", "Bassi", "Plucks & Bells", "Cinematic"
+            "Piano", "Chitarra", "Voci", "Pad", "Synth", "Archi", "Fiati", "Soul & Jazz", "Lo-fi", "Bassi", "Plucks & Bells", "Cinematic", "Melodie per beat"
         )).map { it to it }
 
     /** Loads the catalog: phone copy first (instant), refreshed from the server once a day. */
@@ -84,26 +84,56 @@ class WebSamples(private val http: OkHttpClient) {
         }
     }
 
-    /** Local search: words match name, tags, category or author; bpm/key filters; best first. */
-    suspend fun search(query: String, category: String? = null, loopsOnly: Boolean? = null, bpm: IntRange? = null, key: String? = null): List<WebSample> {
+    /** Words that mark a sample as good for a genre (the catalog is by instrument, not by genre). */
+    private val genreWords = mapOf(
+        "trap" to listOf("trap", "dark", "808 melody"), "drill" to listOf("drill", "dark"),
+        "boom bap" to listOf("boom bap", "boombap", "hip hop", "hiphop", "soul", "jazz", "dusty", "vinyl"),
+        "lo-fi" to listOf("lofi", "lo-fi", "lo fi", "chill", "dusty", "vinyl"),
+        "r&b" to listOf("rnb", "r&b", "neo soul", "soul", "smooth"), "pop" to listOf("pop"),
+        "house" to listOf("house", "dance", "deep"), "afro" to listOf("afro", "afrobeat", "afrobeats", "amapiano"),
+        "reggaeton" to listOf("reggaeton", "latin", "dembow"), "rock" to listOf("rock", "electric guitar", "distorted"),
+        "jazz" to listOf("jazz"), "soul" to listOf("soul", "gospel", "funk"),
+    )
+
+    private val flats = mapOf("DB" to "C#", "EB" to "D#", "GB" to "F#", "AB" to "G#", "BB" to "A#")
+    /** "C#m" -> "C#", "Eb" -> "D#": the note only, so "C" no longer also matched "C#" samples. */
+    private fun keyRoot(k: String?): String? {
+        val r = k?.trim()?.removeSuffix("m")?.removeSuffix("M")?.uppercase()?.takeIf { it.isNotEmpty() } ?: return null
+        return flats[r] ?: r
+    }
+
+    /**
+     * Local search: words match name, tags, category or author; bpm/key filters; best first.
+     * [genre] only ranks (samples that fit it first): the catalog is sorted by instrument, and as a
+     * filter it found nothing. Samples whose key/BPM is unknown are not thrown away: they come after
+     * the exact ones (before, a key filter showed nothing because no sample had a key).
+     */
+    suspend fun search(query: String, category: String? = null, loopsOnly: Boolean? = null, bpm: IntRange? = null, key: String? = null, genre: String? = null): List<WebSample> {
         val c = load()
         val words = query.lowercase().split(Regex("\\s+")).filter { it.isNotBlank() }
         val hay = haystack
+        val wantKey = keyRoot(key)
+        val gWords = genre?.lowercase()?.let { genreWords[it] ?: listOf(it) }.orEmpty()
         return c.items.indices.asSequence()
             .filter { i -> words.isEmpty() || words.all { w -> hay[i].contains(w) } }
-            .map { c.items[it] }
-            .filter { category == null || it.category == category }
-            .filter { loopsOnly == null || it.loop == loopsOnly }
-            .filter { bpm == null || it.bpm == null || it.bpm in bpm }
-            .filter { key == null || it.key?.startsWith(key, true) == true }
+            .filter { i -> category == null || c.items[i].category == category }
+            .filter { i -> loopsOnly == null || c.items[i].loop == loopsOnly }
+            .filter { i -> c.items[i].bpm.let { b -> bpm == null || b == null || b in bpm } }
+            .filter { i -> wantKey == null || c.items[i].key == null || keyRoot(c.items[i].key) == wantKey }
+            .toList()
+            // exact key, then known BPM in range, then genre fit; the catalog order (popular first) breaks ties
+            .sortedWith(compareByDescending<Int> { i -> wantKey != null && c.items[i].key != null }
+                .thenByDescending { i -> bpm != null && c.items[i].bpm != null }
+                .thenByDescending { i -> gWords.any { hay[i].contains(it) } })
             .take(300)
-            .map { s ->
+            .map { i ->
+                val s = c.items[i]
                 WebSample(
                     id = s.id, name = s.name,
                     pack = listOf(s.category, "di ${s.user}", s.license).filter { it.isNotBlank() }.joinToString(" · "),
                     url = s.preview, sizeKb = 0, bpm = s.bpm, key = s.key, loop = s.loop,
                     seconds = s.duration.toInt(), category = s.category,
                 )
-            }.toList()
+            }
     }
 }

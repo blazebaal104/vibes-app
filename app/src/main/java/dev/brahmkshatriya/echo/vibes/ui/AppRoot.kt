@@ -114,7 +114,6 @@ val LocalApp = androidx.compose.runtime.staticCompositionLocalOf<AppState> { err
 
 /** What the platform changes in the shared UI. The PC app sets it up before the first frame. */
 object PlatformUI {
-    val HomeDrawn = androidx.compose.runtime.staticCompositionLocalOf<() -> Unit> { {} }
     /** PC: its own window layout (library panel, now playing panel, player bar) in place of the phone's. */
     var desktopScaffold: (@Composable (MutableStateFlow<Uri?>) -> Unit)? = null
     val isDesktop get() = desktopScaffold != null
@@ -416,6 +415,7 @@ fun Screen(route: Route) {
         is Route.SharedPlaylist -> SharedPlaylistScreen(route.id, route.collab)
         is Route.Guess -> GuessGameScreen(route.lobbyId, route.source)
         Route.Stats -> StatsScreen()
+        Route.AllWeeks -> AllWeeksScreen()
         Route.Studio -> StudioScreen()
         Route.Publish -> PublishScreen()
         Route.Samples -> SamplesScreen()
