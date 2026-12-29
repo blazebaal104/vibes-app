@@ -185,6 +185,7 @@ fun DesktopShell(pendingLink: MutableStateFlow<Uri?>) {
             }
             nav.share?.let { ShareSheet(it) { nav.share = null } }
             nav.addToPlaylist?.let { AddToPlaylistSheet(it) { nav.addToPlaylist = null } }
+            nav.moodFor?.let { dev.brahmkshatriya.echo.vibes.ui.MoodSheet(it) { nav.moodFor = null } }
             UpdateHost()
             DeezerAuthHost()
             dev.brahmkshatriya.echo.vibes.ui.WrappedHost()
@@ -272,6 +273,10 @@ private fun shortcut(app: dev.brahmkshatriya.echo.vibes.ui.AppState, ev: android
         ev.isCtrlPressed && (k == Key.K || k == Key.L || k == Key.F) -> { runCatching { search.requestFocus() }; true }
         ev.isAltPressed && k == Key.DirectionLeft -> { back(); true }
         ev.isAltPressed && k == Key.DirectionRight -> { forward(); true }
+        ev.isCtrlPressed && k == Key.One -> { app.nav.open(Route.Equalizer); true }
+        ev.isCtrlPressed && k == Key.Two -> { app.nav.open(Route.ArtistRadio); true }
+        ev.isCtrlPressed && k == Key.Three -> { app.nav.open(Route.MoodRadio); true }
+        ev.isCtrlPressed && k == Key.Four -> { app.nav.moodFor = dev.brahmkshatriya.echo.vibes.backend.SongRef("deezer", "3135556", "Harder, Better, Faster, Stronger", "Daft Punk"); true }
         ev.isCtrlPressed && k == Key.S -> { p.setShuffle(!p.shuffle); true }
         ev.isCtrlPressed && k == Key.R -> { p.setRepeat(when (p.repeat) { 0 -> 2; 2 -> 1; else -> 0 }); true }
         else -> false

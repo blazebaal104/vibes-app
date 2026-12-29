@@ -14,6 +14,7 @@ object VibesGraph {
 
     fun init(context: Context) {
         dev.brahmkshatriya.echo.vibes.music.VibesOffline.init(context)
+        dev.brahmkshatriya.echo.vibes.music.Eq.init(context)
         dev.brahmkshatriya.echo.vibes.karaoke.KaraokeHD.init(context)
         dev.brahmkshatriya.echo.vibes.music.VibesUploads.init(context)
         dev.brahmkshatriya.echo.vibes.music.ArtistIds.init(context)
@@ -41,6 +42,9 @@ object VibesGraph {
     val picker by lazy { dev.brahmkshatriya.echo.vibes.games.TrackPicker(deezer, library) }
     val prefs by lazy { VibesPrefs(app) }
     val studio by lazy { dev.brahmkshatriya.echo.vibes.music.StudioPlayer(app) }
+    /** "Crea una radio" from the artists you pick, and the community's mood radios. */
+    val artistRadios by lazy { dev.brahmkshatriya.echo.vibes.music.ArtistRadios(app, deezer) }
+    val moods by lazy { dev.brahmkshatriya.echo.vibes.music.SongMoods(supa, deezer) }
     val webSamples by lazy { dev.brahmkshatriya.echo.vibes.music.WebSamples(supa.http).also { it.init(app) } }
     val search by lazy { dev.brahmkshatriya.echo.vibes.music.VibesSearch(deezer) }
     val listens by lazy { dev.brahmkshatriya.echo.vibes.music.ListenLog(app, deezer) }

@@ -699,7 +699,7 @@ class PlayerViewModel(
         if (tracks.isEmpty()) return
         withBrowser { controller ->
             val items = tracks.map { MediaItemUtils.build(app, downloadFlow.value, MediaState.Unloaded(extId, it), null) }
-            controller.addMediaItems(controller.mediaItemCount, items)
+            controller.addMediaItems(items)   // no index = appended, not queued by hand (ShufflePlayer.noteInsert)
         }
     }
 
