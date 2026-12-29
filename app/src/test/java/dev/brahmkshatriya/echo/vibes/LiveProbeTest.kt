@@ -12,6 +12,6 @@ class LiveProbeTest {
             for (v in listOf(0, 2, 4)) { val t0 = System.currentTimeMillis(); val r = ArtistRadios.build(d, ArtistRadio(a, v))
                 sb.append("${names.size}art v$v: ${r.size} songs, " + r.groupingBy { it.artist }.eachCount().entries.sortedByDescending { it.value }.take(7) + " ${System.currentTimeMillis() - t0}ms; ") }
         }
-        if (sb.isNotEmpty()) throw AssertionError(sb.toString())
+        java.io.File("../out/probe.txt").writeText(sb.toString())
     }
 }

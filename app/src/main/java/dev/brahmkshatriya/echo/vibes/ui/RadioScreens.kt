@@ -53,6 +53,7 @@ import androidx.compose.ui.unit.sp
 import dev.brahmkshatriya.echo.vibes.VibesGraph
 import dev.brahmkshatriya.echo.vibes.backend.SongRef
 import dev.brahmkshatriya.echo.vibes.music.ArtistRadio
+import dev.brahmkshatriya.echo.vibes.music.DeezerAuth
 import dev.brahmkshatriya.echo.vibes.music.Mood
 import dev.brahmkshatriya.echo.vibes.music.RadioArtist
 import dev.brahmkshatriya.echo.vibes.music.SongMoods
@@ -137,7 +138,7 @@ fun ArtistRadioScreen() {
             if (songs.isEmpty()) { app.nav.toast("Non trovo brani: controlla la connessione"); return@launch }
             radios.remember(r); recent = radios.recent()
             app.engine.playAll(songs)
-            app.nav.toast("📻 Radio: ${r.title}")
+            if (DeezerAuth.loggedIn != false) app.nav.toast("📻 Radio: ${r.title}") // else: "Collega Deezer" is on screen
         }
     }
 
@@ -228,7 +229,7 @@ fun MoodRadioScreen() {
             when {
                 radio.songs.isEmpty() && onlyMine -> app.nav.toast("Non hai ancora scelto brani con il mood ${m.label}")
                 radio.songs.isEmpty() -> app.nav.toast("Ancora nessun brano per questo mood")
-                else -> { app.engine.playAll(radio.songs); app.nav.toast("${m.emoji} Radio ${m.label}") }
+                else -> { app.engine.playAll(radio.songs); if (DeezerAuth.loggedIn != false) app.nav.toast("${m.emoji} Radio ${m.label}") }
             }
         }
     }
