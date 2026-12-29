@@ -1,1 +1,17 @@
-sleep 30 login sleep 25 ctrl 2 sleep 6 click 978 309 sleep 2 shot 01-one click 606 640 sleep 2 shot 02-two scroll 700 600 3 sleep 1 shot 03-grid ctrl 3 sleep 3 click 450 280 sleep 6 shot 04-moodplay sleep 5 shot 05-after ctrl 1 sleep 6 shot 06-eq
+sleep 30 login sleep 25 shot 01-home
+click 44 98 sleep 2 shot 02-collapsed click 44 98 sleep 1
+move 415 690 sleep 3 shot 03-hover
+click 150 414 sleep 5 shot 04-album
+rclick 600 560 sleep 1 shot 05-menu key Escape sleep 1
+click 150 474 sleep 4 shot 06-playlist
+click 1178 850 sleep 2 shot 07-queue
+ctrl k type sfera sleep 6 shot 08-search
+click 475 34 sleep 4 shot 09-games
+sleep 10 click 1082 850 sleep 5 shot 10-nowplaying
+click 1114 850 sleep 5 shot 11-lyrics
+click 1402 850 sleep 4 shot 12-fullscreen key Escape sleep 2 shot 13-after
+click 355 34 sleep 5 shot 14-studio
+click 1326 34 sleep 4 shot 15-stats
+click 1402 34 sleep 4 shot 16-settings
+click 1406 96 sleep 2 shot 17-strip click 1406 96 sleep 2
+click 1146 850 sleep 8 shot 18-karaoke key Escape sleep 2

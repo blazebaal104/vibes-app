@@ -106,7 +106,7 @@ enum class Mood(val id: String, val label: String, val emoji: String, val colors
     ENERGICO("energico", "Energico", "⚡", 0xFFE91429 to 0xFFF59B23, "energy workout"),
     ROMANTICO("romantico", "Romantico", "❤️", 0xFFDC148C to 0xFFE8115B, "love songs"),
     MALINCONICO("malinconico", "Malinconico", "🌧️", 0xFF503750 to 0xFF1E3264, "melancholy"),
-    ARRABBIATO("arrabbiato", "Arrabbiato", "😤", 0xFF7A1C1C to 0xFF1C1C1C, "angry rock metal"),
+    ARRABBIATO("arrabbiato", "Arrabbiato", "😤", 0xFF7A1C1C to 0xFF1C1C1C, "metal hits"),
     CONCENTRATO("concentrato", "Concentrato", "🧠", 0xFF0B4062 to 0xFF0D73EC, "focus instrumental"),
     FESTA("festa", "Festa", "🎉", 0xFF7B2FF7 to 0xFFFF2E97, "party hits"),
     NOTTURNO("notturno", "Notturno", "🌙", 0xFF1A1446 to 0xFF3A0CA3, "late night"),
