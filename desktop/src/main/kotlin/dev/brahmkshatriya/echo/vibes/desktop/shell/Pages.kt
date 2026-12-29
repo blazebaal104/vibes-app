@@ -235,6 +235,9 @@ fun DeskHome() {
                 }
             }
         }
+        if (filter != 2) item {
+            dev.brahmkshatriya.echo.vibes.ui.RadioTiles(Modifier.padding(start = 24.dp, end = 24.dp, top = 16.dp).widthIn(max = 640.dp))
+        }
         if (filter != 2 && !loggedIn) item {
             Row(Modifier.padding(24.dp).fillMaxWidth().clip(RoundedCornerShape(12.dp)).background(MaterialTheme.colorScheme.primary)
                 .pointerHoverIcon(HandCursor).clickable { nav.open(Route.DeezerLogin) }.padding(20.dp), verticalAlignment = Alignment.CenterVertically) {

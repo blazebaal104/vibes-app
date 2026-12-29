@@ -165,7 +165,7 @@ class PlayerService : MediaLibraryService() {
         // constructed it inline and kept no reference, which was fine while nothing ramped; Build 2
         // drives the tail's fade-out through it, so the controller needs both processors. It lives
         // exactly as long as the sidecar does - both are created here and released together.
-        val sidecarProcessor = AudioEffectsProcessor()
+        val sidecarProcessor = AudioEffectsProcessor().also { it.spectrumTap = false }
         // ⚠️ SEEDED WITH THE CURRENT BASS BOOST, because a sidecar created
         // mid-session (the slider moving off 0) misses every settings change that came before it,
         // and EffectsListener only announces CHANGES. Re-read at every arm as well - see

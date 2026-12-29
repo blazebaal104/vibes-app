@@ -259,6 +259,17 @@ fun LazyListScope.vibesSettings() {
         SliderRow("Bassi", if (bass.toInt() == 0) "Normali" else "+${bass.toInt()}", bass, 0f..10f, steps = 9,
             onChange = { bass = it }, onDone = { fx.edit { putInt(BASS_BOOST, bass.toInt()) } })
     }
+    item {
+        val nav = LocalApp.current.nav
+        val eq by dev.brahmkshatriya.echo.vibes.music.Eq.state.collectAsState()
+        Row(Modifier.fillMaxWidth().clickable { nav.open(Route.Equalizer) }.padding(horizontal = 16.dp, vertical = 12.dp), verticalAlignment = Alignment.CenterVertically) {
+            Column(Modifier.weight(1f)) {
+                Text("Equalizzatore", style = MaterialTheme.typography.titleMedium)
+                Text("Spettro dal vivo, preset per genere e i tuoi", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            }
+            Text(if (eq.enabled) eq.preset ?: "Personalizzato" else "Spento", style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.primary)
+        }
+    }
 
     // ---------------- quality
     item { Header("Qualità audio", "🎚️") }

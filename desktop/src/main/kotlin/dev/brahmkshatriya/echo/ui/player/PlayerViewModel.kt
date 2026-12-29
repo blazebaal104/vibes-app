@@ -53,7 +53,7 @@ class PlayerViewModel(private val context: Context, private val loader: Extensio
     private val exo: ExoPlayer = ExoPlayer.Builder(context, object : androidx.media3.exoplayer.DefaultRenderersFactory(context) {
         override fun buildAudioSink(context: Context, enableFloatOutput: Boolean, enableAudioTrackPlaybackParams: Boolean) =
             androidx.media3.exoplayer.audio.DefaultAudioSink.Builder(context).setAudioProcessors(arrayOf(karaoke)).build()
-    }).build()
+    }).build().also { it.equalizer = dev.brahmkshatriya.echo.vibes.music.EqDsp() }
 
     val browser: StateFlow<Player?> = MutableStateFlow(exo)
     val playerState = PlayerState()
@@ -179,7 +179,7 @@ class PlayerViewModel(private val context: Context, private val loader: Extensio
         if (list.isEmpty()) return
         val start = if (shuffleList) 0 else index.coerceIn(0, list.size - 1)
         consecutiveErrors = 0
-        userQueued.clear()
+        userQueued.clear(); exo.queuedFirst = emptySet()
         exo.setMediaItems(list.map { itemFor(id, it, context) }, start, 0)
         exo.prepare()
         publish()
@@ -206,6 +206,7 @@ class PlayerViewModel(private val context: Context, private val loader: Extensio
         if (!next) while (at < exo.mediaItemCount && exo.getMediaItemAt(at).mediaId in userQueued) at++
         exo.addMediaItems(at, items)
         userQueued += items.map { it.mediaId }
+        exo.queuedFirst = userQueued.toSet()
         publish()
     }
     /** mediaIds the user queued by hand (see [addToQueue]); forgotten when a new queue starts. */

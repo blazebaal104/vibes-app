@@ -37,6 +37,11 @@ sealed interface Route {
     data object Import : Route
     data object Stats : Route
     data object AllWeeks : Route
+    data object Equalizer : Route
+    /** A radio from the artists you pick, with more or less variety. */
+    data object ArtistRadio : Route
+    /** "Scegli il tuo mood": radio of the songs tagged by the community. */
+    data object MoodRadio : Route
     data object Studio : Route
     data object Publish : Route
     data object Samples : Route
@@ -90,6 +95,8 @@ class Navigator {
     var playerOpen by mutableStateOf(false)
     var share by mutableStateOf<ShareItem?>(null)
     var addToPlaylist by mutableStateOf<SongRef?>(null)
+    /** Song whose mood is being chosen ("Che mood ti dà?"). */
+    var moodFor by mutableStateOf<SongRef?>(null)
     var toast by mutableStateOf<String?>(null)
 
     fun selectTab(t: Route) {
@@ -113,6 +120,7 @@ class Navigator {
 
     fun back(): Boolean {
         if (share != null) { share = null; return true }
+        if (moodFor != null) { moodFor = null; return true }
         if (addToPlaylist != null) { addToPlaylist = null; return true }
         if (playerOpen) { playerOpen = false; return true }
         val s = stack(tab)

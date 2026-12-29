@@ -26,6 +26,7 @@ import androidx.compose.material.icons.rounded.Delete
 import androidx.compose.material.icons.rounded.Favorite
 import androidx.compose.material.icons.rounded.FavoriteBorder
 import androidx.compose.material.icons.rounded.Mic
+import androidx.compose.material.icons.rounded.Mood
 import androidx.compose.material.icons.rounded.Person
 import androidx.compose.material.icons.rounded.Radio
 import androidx.compose.material.icons.rounded.Share
@@ -164,6 +165,7 @@ fun songMenu(app: AppState, desk: DeskState, song: SongRef, scope: kotlinx.corou
             if (liked) Icons.Rounded.Favorite else Icons.Rounded.FavoriteBorder) { app.library.toggleLike(song) },
         removeFrom?.let { MenuItem(removeLabel, Icons.Rounded.Delete, danger = true) { it() } },
         null,
+        MenuItem("Che mood ti dà?", Icons.Rounded.Mood) { app.nav.moodFor = song },
         MenuItem("Vai alla radio del brano", Icons.Rounded.Radio) { scope.launch { Actions.radio(app, song) } },
         MenuItem("Vai all'artista", Icons.Rounded.Person) { scope.launch { openArtistOf(app, song); desk.fullPlayer = false } },
         MenuItem("Vai all'album", Icons.Rounded.Album) { scope.launch { Actions.openAlbum(app, song); desk.fullPlayer = false } },
@@ -176,7 +178,8 @@ fun songMenu(app: AppState, desk: DeskState, song: SongRef, scope: kotlinx.corou
 object Actions {
     fun queue(app: AppState, songs: List<SongRef>, next: Boolean) {
         if (songs.isEmpty()) return
-        songs.groupBy { it.ext }.forEach { (ext, l) -> app.engine.player.addToQueue(ext, l.map { it.toTrack() }, next) }
+        // several sources: "next" adds the blocks from the last one, so they end up in the right order
+        songs.groupBy { it.ext }.entries.toList().let { if (next) it.asReversed() else it }.forEach { (ext, l) -> app.engine.player.addToQueue(ext, l.map { it.toTrack() }, next) }
         app.nav.toast(if (next) "Riprodotto dopo questo brano" else if (songs.size == 1) "Aggiunto alla coda" else "${songs.size} brani aggiunti alla coda")
     }
 

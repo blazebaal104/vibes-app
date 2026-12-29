@@ -67,6 +67,12 @@ class ExoPlayer private constructor(private val processors: List<AudioProcessor>
     /** crossfade length in ms (0 = gapless). The main player sets it from Settings. */
     @Volatile var crossfadeMs: Long = 0
 
+    /** Vibes equalizer: only the main player has one (not the Studio previews or the games). */
+    var equalizer: dev.brahmkshatriya.echo.vibes.music.EqDsp? = null
+
+    /** mediaIds queued by hand ("Riproduci dopo" / "Aggiungi alla coda"): shuffle keeps them first. */
+    @Volatile var queuedFirst: Set<String> = emptySet()
+
     // commands for the audio thread
     private var seekRequest: Pair<Int, Long>? = null
     private var reloadRequested = false
@@ -202,6 +208,13 @@ class ExoPlayer private constructor(private val processors: List<AudioProcessor>
                 }
 
                 // ---- effects, volume, output
+                equalizer?.let { eq ->
+                    if (eq.prepare(AudioOut.RATE, 2)) for (i in 0 until got * 2) mix[i] = eq.process(mix[i], i and 1)
+                    if (dev.brahmkshatriya.echo.vibes.music.EqSpectrum.active) {
+                        for (f in 0 until got) dev.brahmkshatriya.echo.vibes.music.EqSpectrum.push(mix[2 * f])
+                        dev.brahmkshatriya.echo.vibes.music.EqSpectrum.pushed()
+                    }
+                }
                 val v = vol * 32767f
                 for (i in 0 until got * 2) pcmOut[i] = (mix[i] * v).toInt().coerceIn(-32768, 32767).toShort()
                 var data: ByteBuffer = bb.apply { clear(); asShortBuffer().put(pcmOut, 0, got * 2); limit(got * 4) }
@@ -354,7 +367,9 @@ class ExoPlayer private constructor(private val processors: List<AudioProcessor>
         set(v) {
             synchronized(lock) {
                 shuffle = v
-                shuffleOrder = if (v) listOf(index) + items.indices.filter { it != index }.shuffled() else emptyList()
+                // songs queued by hand still come right after the current one (shuffled among themselves)
+                val queued = if (v) items.indices.filter { it > index && items[it].mediaId in queuedFirst } else emptyList()
+                shuffleOrder = if (v) listOf(index) + queued.shuffled() + items.indices.filter { it != index && it !in queued }.shuffled() else emptyList()
             }
             dropPreload()
             dispatch(Player.EVENT_SHUFFLE_MODE_ENABLED_CHANGED) { onShuffleModeEnabledChanged(v) }
@@ -455,7 +470,14 @@ class ExoPlayer private constructor(private val processors: List<AudioProcessor>
             val at = index.coerceIn(0, this.items.size)
             this.items.addAll(at, items)
             if (at <= this.index && this.items.size > items.size) this.index += items.size
-            if (shuffle) shuffleOrder = shuffleOrder.map { if (it >= at) it + items.size else it } + items.indices.map { at + it }.shuffled()
+            if (shuffle) {
+                val moved = shuffleOrder.map { if (it >= at) it + items.size else it }
+                val fresh = items.indices.map { at + it }
+                // inserted after a given song ("Riproduci dopo"): they play right after it, in order.
+                // They used to land at random after the whole shuffled playlist.
+                val p = if (at < this.items.size - items.size) moved.indexOf(at - 1) else -1
+                shuffleOrder = if (p >= 0) moved.take(p + 1) + fresh + moved.drop(p + 1) else moved + fresh.shuffled()
+            }
         }
         dropPreload()
         dispatch(Player.EVENT_TIMELINE_CHANGED) { onTimelineChanged(currentTimeline, Player.TIMELINE_CHANGE_REASON_PLAYLIST_CHANGED) }

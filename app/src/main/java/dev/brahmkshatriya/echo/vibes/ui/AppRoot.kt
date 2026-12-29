@@ -244,7 +244,7 @@ fun MainScaffold(pendingLink: MutableStateFlow<Uri?>) {
     }
 
     val update by dev.brahmkshatriya.echo.vibes.VibesGraph.updater.pending.collectAsState()
-    BackHandler(enabled = update != null || nav.canGoBack || nav.playerOpen || nav.share != null || nav.addToPlaylist != null) {
+    BackHandler(enabled = update != null || nav.canGoBack || nav.playerOpen || nav.share != null || nav.addToPlaylist != null || nav.moodFor != null) {
         if (update != null) dev.brahmkshatriya.echo.vibes.VibesGraph.updater.close() else nav.back()
     }
 
@@ -336,6 +336,7 @@ fun MainScaffold(pendingLink: MutableStateFlow<Uri?>) {
 
         nav.share?.let { ShareSheet(it) { nav.share = null } }
         nav.addToPlaylist?.let { AddToPlaylistSheet(it) { nav.addToPlaylist = null } }
+        nav.moodFor?.let { MoodSheet(it) { nav.moodFor = null } }
         UpdateHost()
         DeezerAuthHost()
         // Vibes Wrapped: full screen over everything (opened from Home, Stats or the admin settings)
@@ -416,6 +417,9 @@ fun Screen(route: Route) {
         is Route.Guess -> GuessGameScreen(route.lobbyId, route.source)
         Route.Stats -> StatsScreen()
         Route.AllWeeks -> AllWeeksScreen()
+        Route.Equalizer -> EqualizerScreen()
+        Route.ArtistRadio -> ArtistRadioScreen()
+        Route.MoodRadio -> MoodRadioScreen()
         Route.Studio -> StudioScreen()
         Route.Publish -> PublishScreen()
         Route.Samples -> SamplesScreen()

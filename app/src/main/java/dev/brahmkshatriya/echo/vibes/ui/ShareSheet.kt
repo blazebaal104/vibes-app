@@ -31,6 +31,7 @@ import androidx.compose.material.icons.rounded.ContentCopy
 import androidx.compose.material.icons.rounded.PlaylistAdd
 import androidx.compose.material.icons.rounded.AddCircle
 import androidx.compose.material.icons.rounded.Share
+import androidx.compose.material.icons.rounded.Mood
 import androidx.compose.material.icons.rounded.SkipNext
 import androidx.compose.material.icons.automirrored.rounded.QueueMusic
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -190,6 +191,8 @@ fun ShareSheet(item: ShareItem, onDismiss: () -> Unit) {
                     ShareOption(Icons.AutoMirrored.Rounded.QueueMusic, "Aggiungi alla coda") {
                         onDismiss(); app.engine.enqueue(listOf(item.song), next = false)?.let { app.nav.toast(it) }
                     }
+                    if (!dev.brahmkshatriya.echo.vibes.music.VibesUploads.isUpload(item.song.id))
+                        ShareOption(Icons.Rounded.Mood, "Che mood ti dà?") { onDismiss(); app.nav.moodFor = item.song }
                     ShareOption(Icons.Rounded.AddCircle, "Aggiungi alla tua storia") { onDismiss(); app.nav.open(Route.NewStory(item.song)) }
                     ShareOption(Icons.Rounded.PlaylistAdd, "Aggiungi a playlist") { onDismiss(); app.nav.addToPlaylist = item.song }
                     val offline = dev.brahmkshatriya.echo.vibes.music.VibesOffline

@@ -185,6 +185,7 @@ fun DesktopShell(pendingLink: MutableStateFlow<Uri?>) {
             }
             nav.share?.let { ShareSheet(it) { nav.share = null } }
             nav.addToPlaylist?.let { AddToPlaylistSheet(it) { nav.addToPlaylist = null } }
+            nav.moodFor?.let { dev.brahmkshatriya.echo.vibes.ui.MoodSheet(it) { nav.moodFor = null } }
             UpdateHost()
             DeezerAuthHost()
             dev.brahmkshatriya.echo.vibes.ui.WrappedHost()

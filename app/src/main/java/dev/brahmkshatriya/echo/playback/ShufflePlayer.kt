@@ -229,12 +229,23 @@ class ShufflePlayer(
         if (enabled) original = getQueue()
         isShuffled = enabled
         val current = currentMediaItem
-        if (enabled && current != null && contextAll.isNotEmpty())
+        if (enabled) {
             // every song of the playlist except the one playing, not only the ones after it
-            changeQueue(listOf(current) + shufflePool(getQueue(), current).shuffled())
-        else changeQueue(if (enabled) original.shuffled() else original)
+            val pool = if (current != null && contextAll.isNotEmpty()) listOf(current) + shufflePool(getQueue(), current) else original
+            changeQueue(QueueOrder.queuedFirst(pool.shuffled(), current, handQueued) { it.mediaId })
+        } else changeQueue(QueueOrder.queuedFirst(original, current, handQueued) { it.mediaId })
         player.shuffleModeEnabled = enabled
     }
+
+    /**
+     * Vibes: mediaIds put in the queue by hand ("Riproduci dopo" / "Aggiungi alla coda"), not heard yet.
+     *
+     * ⚠️ WHY: they were ordinary queue items, so pressing shuffle (on OR off) while the first song of
+     * a queued playlist was playing scattered the rest of it among the old playlist, or put it after
+     * all of it: "mi parte il primo brano della playlist che ho selezionato, ma finito il brano
+     * ritorna alla playlist precedente". They now stay right after the current song, like Spotify.
+     */
+    private val handQueued = HashSet<String>()
 
     /**
      * Everything that may come after [current] in shuffle: the queue (minus current) plus the songs
@@ -295,13 +306,26 @@ class ShufflePlayer(
     }
 
     override fun addMediaItem(index: Int, mediaItem: MediaItem) {
-        original = original + mediaItem
+        noteInsert(index, listOf(mediaItem))
         player.addMediaItem(index, mediaItem)
     }
 
     override fun addMediaItems(index: Int, mediaItems: MutableList<MediaItem>) {
-        original = original + mediaItems
+        noteInsert(index, mediaItems)
         player.addMediaItems(index, mediaItems)
+    }
+
+    /**
+     * An insert at a position after the current song is the user queueing by hand (appends - radio,
+     * next page of a playlist - come without an index). `original` gets the songs before the hand-queued
+     * song they were put in front of, so un-shuffling keeps the order they were queued in.
+     */
+    private fun noteInsert(index: Int, items: List<MediaItem>) {
+        val byHand = !isNavigating && player.mediaItemCount > 0 && index > player.currentMediaItemIndex
+        val before = if (byHand && index < player.mediaItemCount) player.getMediaItemAt(index).mediaId.takeIf { it in handQueued } else null
+        val at = before?.let { id -> original.indexOfFirst { it.mediaId == id } } ?: -1
+        original = if (at >= 0) original.take(at) + items + original.drop(at) else original + items
+        if (byHand) items.forEach { handQueued += it.mediaId }
     }
 
     // Maps a timeline index to its `original` entry by mediaId. Returns null (not throwing) when the
@@ -323,6 +347,7 @@ class ShufflePlayer(
         // player is half-updated. Mirrors jumpForwardTo.
         if (index !in 0 until mediaItemCount) return
         getItemAt(index)?.let { original = original - it }
+        handQueued.remove(player.getMediaItemAt(index).mediaId)
         player.removeMediaItem(index)
     }
 
@@ -336,6 +361,7 @@ class ShufflePlayer(
             .mapNotNull { runCatching { player.getMediaItemAt(it) }.getOrNull()?.mediaId }
             .groupingBy { it }.eachCount().toMutableMap()
         if (removedCounts.isNotEmpty()) {
+            handQueued.removeAll(removedCounts.keys)
             original = original.filter { item ->
                 val remaining = removedCounts[item.mediaId] ?: 0
                 if (remaining > 0) { removedCounts[item.mediaId] = remaining - 1; false } else true
@@ -789,6 +815,7 @@ class ShufflePlayer(
             }
         }
         lastCurrentItem = newItem
+        newItem?.let { handQueued.remove(it.mediaId) }   // heard now: an ordinary song from here on
     }
 
     // Runs the deferred REPEAT_ALL reconstitution from a quiescent context. Guarded so a re-entrant or
@@ -896,6 +923,7 @@ class ShufflePlayer(
     // trackRadio had the safe order and radio() did not, and one counter-example is enough.
     private fun markQueueReplaced() {
         queueEpoch++
+        handQueued.clear()
         cancelPendingReconstitution()
         // ⚠️ DROP ANY UNCONSUMED TAP/RESTORE LATCH, AND HERE BECAUSE THIS IS THE
         // ONE FUNCTION EVERY QUEUE REPLACEMENT PASSES THROUGH. Both latches are armed for the 3-arg
@@ -1052,7 +1080,7 @@ class ShufflePlayer(
         val items = loopFromContext() ?: backStack.toMutableList()
         backStack.clear()
         if (items.isEmpty()) return
-        addMediaItems(mediaItemCount, items.toMutableList())
+        addMediaItems(items.toMutableList())   // no index: an append, not songs queued by hand
     }
 
     override fun setRepeatMode(repeatMode: Int) {

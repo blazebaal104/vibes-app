@@ -27,6 +27,11 @@ class AudioEffectsProcessor : BaseAudioProcessor() {
 
     @Volatile var normalizationEnabled = false
 
+    /** Vibes: the 10-band equalizer of this chain; audio thread only. */
+    private val vibesEq = dev.brahmkshatriya.echo.vibes.music.EqDsp()
+    /** Vibes: false on the crossfade tail, so two songs don't mix in the equalizer page's spectrum. */
+    @Volatile var spectrumTap = true
+
     // ⚠⚠ THE CROSSFADE RAMP, AND IT IS NOT THE OLD TRACK FADE WITH A NEW NAME.
     // Track Fade was a SINGLE-leg envelope: it used gain = cos²(theta), which for one stream is a
     // pleasant steep curve and for an OVERLAP of two is a 3 dB hole in the middle
@@ -567,6 +572,7 @@ class AudioEffectsProcessor : BaseAudioProcessor() {
         // only on rate and gain), which is why this resets the bands rather than rebuilding them.
         val bands = eqBands.get()
         for (i in bands.indices) bands[i].reset()
+        vibesEq.reset()
     }
 
     /**
@@ -637,6 +643,10 @@ class AudioEffectsProcessor : BaseAudioProcessor() {
         // effect on the next one; it can never tear a coefficient set inside this loop.
         val bands = eqBands.get()
         val preGain = eqPreGain.get()
+        // Vibes equalizer: one curve for the app, but this chain's own filters (see EqDsp). Applied
+        // after the bass shelf and its limiter; it carries its own headroom, so it needs no limiter.
+        val eqOn = vibesEq.prepare(fmt.sampleRate, fmt.channelCount)
+        val tap = spectrumTap && dev.brahmkshatriya.echo.vibes.music.EqSpectrum.active
         var currentFi = fadeInFramesRemaining.get()
         var currentFo = fadeOutFramesRemaining.get()
         val total = rampTotalFrames.get()
@@ -690,6 +700,8 @@ class AudioEffectsProcessor : BaseAudioProcessor() {
                     for (b in bands.indices) processed = bands[b].process(processed, ch)
                     processed = softLimit(processed)
                 }
+                if (eqOn) processed = vibesEq.process(processed, ch)
+                if (tap && ch == 0) dev.brahmkshatriya.echo.vibes.music.EqSpectrum.push(processed)
                 output.putShort(
                     (processed * fadeGain * 32768f).toInt()
                         .coerceIn(-32768, 32767).toShort()
@@ -697,6 +709,7 @@ class AudioEffectsProcessor : BaseAudioProcessor() {
             }
         }
 
+        if (tap) dev.brahmkshatriya.echo.vibes.music.EqSpectrum.pushed()
         fadeInFramesRemaining.set(currentFi)
         fadeOutFramesRemaining.set(currentFo)
         countEmitted(output.position())
