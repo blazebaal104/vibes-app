@@ -1,1 +1,1 @@
-sleep 30 login sleep 25 ctrl 1 sleep 3 click 528 608 sleep 1 shot 01-trap drag 459 330 220 sleep 1 shot 02-drag click 396 762 sleep 1 shot 03-save key Escape sleep 1 ctrl 2 sleep 6 click 978 309 sleep 1 shot 04-one click 606 640 sleep 1 shot 05-two click 1402 34 sleep 4 scroll 700 500 25 sleep 2 shot 06-settings
+sleep 30 login sleep 25 ctrl 2 sleep 6 click 978 309 sleep 2 shot 01-one click 606 640 sleep 2 shot 02-two scroll 700 600 3 sleep 1 shot 03-grid ctrl 3 sleep 3 click 450 280 sleep 6 shot 04-moodplay sleep 5 shot 05-after ctrl 1 sleep 6 shot 06-eq
