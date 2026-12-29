@@ -40,25 +40,27 @@ class ArtistRadios(context: Context, private val deezer: DeezerPublic) {
     fun remember(r: ArtistRadio) = write((listOf(r) + recent().filter { !sameArtists(it, r) }).take(10))
     fun forget(r: ArtistRadio) = write(recent().filter { !sameArtists(it, r) })
 
-    /** The songs of the radio, already mixed. Different every time. */
-    suspend fun build(r: ArtistRadio, size: Int = 100): List<SongRef> = withContext(Dispatchers.IO) {
-        coroutineScope {
-            val gate = Semaphore(4) // Deezer answers at most 50 requests every 5 s
-            suspend fun top(id: Long, n: Int) = gate.withPermit { runCatching { deezer.artistTop(id, n) }.getOrDefault(emptyList()) }
-            val own = r.artists.map { a -> async { top(a.id, 100) } }.awaitAll()
-            val chosen = r.artists.map { it.id }.toSet()
-            val similar = if (r.variety == 0) emptyList() else {
-                val per = (6 + r.variety * 4) / r.artists.size.coerceIn(1, 3)
-                val ids = r.artists.map { a -> async { gate.withPermit { runCatching { deezer.related(a.id) }.getOrDefault(emptyList()) } } }.awaitAll()
-                    .flatMap { l -> l.map { it.first }.filter { it !in chosen }.shuffled().take(per.coerceAtLeast(3)) }.distinct().take(24)
-                ids.map { id -> async { top(id, 12) } }.awaitAll()
-            }
-            mix(own, similar, SHARE[r.variety.coerceIn(0, 4)], size) { it.artistId to it.title.substringBefore(" (").trim().lowercase() }
-                .map { it.toSongRef() }
-        }
-    }
+    suspend fun build(r: ArtistRadio, size: Int = 100): List<SongRef> = build(deezer, r, size)
 
     companion object {
+        /** The songs of the radio, already mixed. Different every time. */
+        suspend fun build(deezer: DeezerPublic, r: ArtistRadio, size: Int = 100): List<SongRef> = withContext(Dispatchers.IO) {
+            coroutineScope {
+                val gate = Semaphore(4) // Deezer answers at most 50 requests every 5 s
+                suspend fun top(id: Long, n: Int) = gate.withPermit { runCatching { deezer.artistTop(id, n) }.getOrDefault(emptyList()) }
+                val own = r.artists.map { a -> async { top(a.id, 100) } }.awaitAll()
+                val chosen = r.artists.map { it.id }.toSet()
+                val similar = if (r.variety == 0) emptyList() else {
+                    val per = (6 + r.variety * 4) / r.artists.size.coerceIn(1, 3)
+                    val ids = r.artists.map { a -> async { gate.withPermit { runCatching { deezer.related(a.id) }.getOrDefault(emptyList()) } } }.awaitAll()
+                        .flatMap { l -> l.map { it.first }.filter { it !in chosen }.shuffled().take(per.coerceAtLeast(3)) }.distinct().take(24)
+                    ids.map { id -> async { top(id, 12) } }.awaitAll()
+                }
+                mix(own, similar, SHARE[r.variety.coerceIn(0, 4)], size) { it.artistId to it.title.substringBefore(" (").trim().lowercase() }
+                    .map { it.toSongRef() }
+            }
+        }
+
         /** How many songs out of 1 come from similar artists, per variety step. */
         val SHARE = floatArrayOf(0f, 0.2f, 0.4f, 0.6f, 0.8f)
 

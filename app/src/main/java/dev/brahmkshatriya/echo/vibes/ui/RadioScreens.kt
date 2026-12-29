@@ -260,7 +260,7 @@ fun MoodRadioScreen() {
                 }
             }
             if (!onlyMine) item {
-                Text("Finché un mood ha pochi brani, la radio continua con una playlist di Deezer dello stesso genere di umore.",
+                Text("Finché un mood ha pochi brani, la radio continua con una playlist di Deezer dello stesso mood.",
                     style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(16.dp))
             }
         }

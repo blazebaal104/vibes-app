@@ -32,6 +32,10 @@ while a:
     c = a.pop(0)
     if c == 'click': click(a.pop(0), a.pop(0))
     elif c == 'rclick': click(a.pop(0), a.pop(0), 3)
+    elif c == 'drag':
+        x, y, y2 = int(a.pop(0)), int(a.pop(0)), int(a.pop(0)); move(x, y); time.sleep(.1); xtest.fake_input(d, X.ButtonPress, 1); d.sync()
+        for k in range(1, 21): move(x, y + (y2 - y) * k // 20); time.sleep(.03)
+        xtest.fake_input(d, X.ButtonRelease, 1); d.sync()
     elif c == 'move': move(a.pop(0), a.pop(0))
     elif c == 'type': typ(a.pop(0))
     elif c == 'key': key(a.pop(0))
