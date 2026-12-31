@@ -1011,7 +1011,7 @@ class Social(context: Context, val supa: Supa) {
     private fun hide(ids: Collection<Long>) {
         if (ids.isEmpty()) return
         val all = _hiddenMessages.updateAndGet { it + ids }
-        runCatching { hiddenFile?.writeText(all.takeLast(5000).joinToString("\n")) }
+        runCatching { hiddenFile?.writeText(all.toList().takeLast(5000).joinToString("\n")) }
     }
 
     /**
