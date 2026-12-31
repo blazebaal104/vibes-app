@@ -258,6 +258,11 @@ class Supa(context: Context) {
         execJson(authed("/rest/v1/$table?$query").delete().build())
     }
 
+    /** DELETE that returns the rows actually deleted (RLS silently skips the others). */
+    suspend fun deleteReturning(table: String, query: String): JsonArray =
+        execJson(authed("/rest/v1/$table?$query").header("Prefer", "return=representation").delete().build())
+            ?.jsonArray ?: JsonArray(emptyList())
+
     /** Calls an edge function as the signed-in user. */
     suspend fun function(name: String, body: JsonObject): JsonElement? =
         execJson(authed("/functions/v1/$name").post(body.toString().toRequestBody(JSON_TYPE)).build())

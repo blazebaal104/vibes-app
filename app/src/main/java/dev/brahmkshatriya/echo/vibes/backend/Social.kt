@@ -9,6 +9,7 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.flow.updateAndGet
 import kotlinx.coroutines.launch
 import kotlinx.serialization.builtins.ListSerializer
 import kotlinx.serialization.json.JsonObject
@@ -87,7 +88,19 @@ class Social(context: Context, val supa: Supa) {
         scope.launch {
             supa.realtime.changes.collect { c -> runCatching { onChange(c) } }
         }
+        // messages that arrived while the live connection was down (phone asleep, network change)
+        // never came through realtime: catch up as soon as it is back
+        scope.launch {
+            var first = true
+            supa.realtime.connected.collect { up ->
+                if (up && !first) runCatching { refreshChats() }
+                if (up) first = false
+            }
+        }
     }
+
+    /** True while the live connection (new messages in real time) is up. */
+    val realtimeConnected get() = supa.realtime.connected
 
     private fun enc(s: String) = URLEncoder.encode(s, "UTF-8")
 
@@ -916,7 +929,7 @@ class Social(context: Context, val supa: Supa) {
         val rows = supa.select(
             "vibes_messages",
             "or=(sender_id.eq.$id,receiver_id.eq.$id)&select=*&order=created_at.desc&limit=400"
-        ).map { json.decodeFromJsonElement<Message>(it) }
+        ).map { json.decodeFromJsonElement<Message>(it) }.filter { it.id !in _hiddenMessages.value }
         val last = mutableMapOf<String, Message>()
         val unread = mutableMapOf<String, Int>()
         rows.forEach { m ->
@@ -936,7 +949,7 @@ class Social(context: Context, val supa: Supa) {
             "vibes_messages",
             "or=(and(sender_id.eq.$id,receiver_id.eq.$friendId),and(sender_id.eq.$friendId,receiver_id.eq.$id))" +
                     "&select=*&order=created_at.desc&limit=$limit"
-        ).map { json.decodeFromJsonElement<Message>(it) }.reversed()
+        ).map { json.decodeFromJsonElement<Message>(it) }.filter { it.id !in _hiddenMessages.value }.reversed()
     }
 
     suspend fun send(to: String, kind: String, body: String, payload: JsonObject? = null): Message {
@@ -976,6 +989,50 @@ class Social(context: Context, val supa: Supa) {
     suspend fun sharedPlaylist(id: String): SharedPlaylist? =
         supa.select("vibes_shared_playlists", "id=eq.$id&select=*").firstOrNull()
             ?.let { json.decodeFromJsonElement<SharedPlaylist>(it) }
+
+    // ------------------------------------------------------------------ deleting messages
+
+    /**
+     * Messages I deleted "for me" (this device). Report: "i messaggi inviati non si possono
+     * selezionare né eliminare". My own messages are also deleted on the server when it allows it
+     * (policy "vibes delete own messages", supabase/vibes_messages_delete.sql): then they disappear
+     * for the friend too. Otherwise, and for the friend's messages, they are only hidden here.
+     */
+    private val hiddenFile get() = runCatching { java.io.File(dev.brahmkshatriya.echo.vibes.VibesGraph.filesDir, "chat_hidden.txt") }.getOrNull()
+    private val _hiddenMessages = MutableStateFlow(
+        runCatching { hiddenFile?.takeIf { it.exists() }?.readLines()?.mapNotNull { it.trim().toLongOrNull() }?.toSet() }.getOrNull() ?: emptySet()
+    )
+    val hiddenMessages = _hiddenMessages.asStateFlow()
+
+    private val _deletedMessages = MutableSharedFlow<Long>(extraBufferCapacity = 64)
+    /** Ids of messages that are gone (deleted by me, or by the friend, seen via realtime). */
+    val deletedMessages = _deletedMessages.asSharedFlow()
+
+    private fun hide(ids: Collection<Long>) {
+        if (ids.isEmpty()) return
+        val all = _hiddenMessages.updateAndGet { it + ids }
+        runCatching { hiddenFile?.writeText(all.takeLast(5000).joinToString("\n")) }
+    }
+
+    /**
+     * Deletes [messages] (all from the same chat). Returns how many were deleted for both people;
+     * the rest are hidden on this device only.
+     */
+    suspend fun deleteMessages(messages: List<Message>): Int {
+        val id = uid ?: throw Supa.SupaException("Non hai effettuato l'accesso")
+        val real = messages.filter { it.id > 0 }
+        val mine = real.filter { it.senderId == id }
+        val deleted = if (mine.isEmpty()) emptySet() else runCatching {
+            supa.deleteReturning("vibes_messages", "id=in.(${mine.joinToString(",") { it.id.toString() }})&sender_id=eq.$id")
+                .mapNotNull { (it as? JsonObject)?.long("id") }.toSet()
+        }.getOrDefault(emptySet())
+        // the photo/video/voice note of a deleted message: the cloud copy goes too
+        mine.filter { it.id in deleted }.forEach { m -> m.payload?.str("path")?.let { p -> runCatching { deleteMedia(p) } } }
+        hide(real.map { it.id })
+        real.forEach { _deletedMessages.tryEmit(it.id) }
+        runCatching { refreshChats() }
+        return deleted.size
+    }
 
     suspend fun markRead(friendId: String) {
         supa.rpc("vibes_mark_read", buildJsonObject { put("from_user", friendId) })
@@ -1038,7 +1095,13 @@ class Social(context: Context, val supa: Supa) {
         val id = uid ?: return
         when (c.table) {
             "vibes_messages" -> {
+                if (c.type == "DELETE") {
+                    c.old?.long("id")?.let { _deletedMessages.emit(it) }
+                    runCatching { refreshChats() }
+                    return
+                }
                 val m = c.record?.let { json.decodeFromJsonElement<Message>(it) } ?: return
+                if (m.id in _hiddenMessages.value) return
                 val other = if (m.senderId == id) m.receiverId else m.senderId
                 _messageChanges.emit(m)
                 _lastMessages.update { cur ->

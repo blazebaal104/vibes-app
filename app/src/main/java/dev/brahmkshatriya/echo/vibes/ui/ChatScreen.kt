@@ -12,6 +12,7 @@ import android.media.MediaPlayer
 import android.media.MediaRecorder
 import android.net.Uri
 import android.os.Build
+import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
@@ -44,6 +45,9 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
+import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material.icons.rounded.ContentCopy
+import androidx.compose.material.icons.rounded.Delete
 import androidx.compose.material.icons.rounded.Image
 import androidx.compose.material.icons.rounded.Mic
 import androidx.compose.material.icons.rounded.MusicNote
@@ -71,6 +75,8 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.input.pointer.PointerEventPass
+import androidx.compose.ui.input.pointer.isSecondaryPressed
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
@@ -86,6 +92,8 @@ import dev.brahmkshatriya.echo.vibes.backend.long
 import dev.brahmkshatriya.echo.vibes.backend.str
 import dev.brahmkshatriya.echo.vibes.notify.VibesNotifier
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.io.ByteArrayOutputStream
@@ -152,6 +160,31 @@ fun ChatScreen(friendId: String) {
     var recording by remember { mutableStateOf<Pair<MediaRecorder, File>?>(null) }
     var recordStart by remember { mutableStateOf(0L) }
     val current = currentSong()
+    // long-press selection (copy / delete)
+    val selected = remember(friendId) { mutableStateListOf<Long>() }
+    var confirmDelete by remember { mutableStateOf(false) }
+    val hidden by app.social.hiddenMessages.collectAsState()
+
+    /** Keeps the list in time order: realtime messages arrive in any order, my unsent ones stay last. */
+    fun ordered() { messages.sortWith(compareBy<Message>({ it.pending }, { it.id })) }
+
+    /**
+     * Reloads the chat from the server and merges it: the live connection alone missed messages that
+     * arrived while it was down (phone asleep, network change) and never showed deletions. Report:
+     * "non penso che sia sincronizzato il modo in cui si ricevono i messaggi".
+     */
+    suspend fun sync() {
+        val server = runCatching { app.social.history(friendId) }.getOrNull() ?: return
+        val ids = server.mapTo(HashSet()) { it.id }
+        val pending = messages.filter { it.pending && it.id !in ids }
+        val keep = server + pending
+        if (keep.map { it.id } != messages.map { it.id } || keep.zip(messages).any { (a, b) -> a != b }) {
+            messages.clear(); messages.addAll(keep)
+        }
+        selected.retainAll(ids)
+        if (server.any { it.senderId == friendId && it.readAt == null } && dev.brahmkshatriya.echo.vibes.VibesGraph.prefs.value.readReceipts)
+            runCatching { app.social.markRead(friendId) }
+    }
 
     // leaving the chat while holding the mic: stop the recorder (it kept the microphone busy)
     DisposableEffect(Unit) {
@@ -169,6 +202,19 @@ fun ChatScreen(friendId: String) {
         runCatching { app.social.history(friendId) }.onSuccess { messages.clear(); messages.addAll(it) }
         if (dev.brahmkshatriya.echo.vibes.VibesGraph.prefs.value.readReceipts) runCatching { app.social.markRead(friendId) }
     }
+    // safety net while the chat is open: catch up every few seconds (more often when the live
+    // connection is down) and right after it comes back
+    val live by app.social.realtimeConnected.collectAsState()
+    LaunchedEffect(friendId, live) {
+        if (live) sync()
+        while (true) {
+            delay(if (live) 15_000 else 5_000)
+            sync()
+        }
+    }
+    LaunchedEffect(friendId) {
+        app.social.deletedMessages.collect { id -> messages.removeAll { it.id == id }; selected.remove(id) }
+    }
     LaunchedEffect(friendId) {
         app.social.messageChanges.collect { m ->
             val inChat = (m.senderId == friendId && m.receiverId == me) || (m.senderId == me && m.receiverId == friendId)
@@ -179,6 +225,7 @@ fun ChatScreen(friendId: String) {
                 // replace the optimistic copy of my own message if it's still there
                 val p = messages.indexOfFirst { it.pending && it.senderId == m.senderId && it.body == m.body && it.kind == m.kind }
                 if (p >= 0) messages[p] = m else messages.add(m)
+                ordered()
                 if (m.senderId == friendId && dev.brahmkshatriya.echo.vibes.VibesGraph.prefs.value.readReceipts) runCatching { app.social.markRead(friendId) }
             }
         }
@@ -192,7 +239,11 @@ fun ChatScreen(friendId: String) {
         messages.add(temp)
         scope.launch {
             runCatching { app.social.send(friendId, "text", body) }
-                .onSuccess { saved -> val i = messages.indexOf(temp); if (i >= 0) messages[i] = saved }
+                .onSuccess { saved ->
+                    // the realtime copy (or a sync) may already be in the list: never two items with the same id
+                    if (messages.any { it.id == saved.id }) messages.remove(temp)
+                    else { val i = messages.indexOf(temp); if (i >= 0) messages[i] = saved }
+                }
                 .onFailure { messages.remove(temp); nav.toast(it.message ?: "Messaggio non inviato") }
         }
     }
@@ -203,7 +254,7 @@ fun ChatScreen(friendId: String) {
             runCatching { app.social.sendMedia(friendId, kind, bytes, mime, extFor(mime), duration) }
                 .onSuccess { saved ->
                     withContext(Dispatchers.IO) { File(mediaDir(context), "${saved.id}.${extFor(mime)}").writeBytes(bytes) }
-                    if (messages.none { it.id == saved.id }) messages.add(saved)
+                    if (messages.none { it.id == saved.id }) { messages.add(saved); ordered() }
                 }
                 .onFailure { nav.toast(it.message ?: "Invio non riuscito") }
         }
@@ -257,6 +308,17 @@ fun ChatScreen(friendId: String) {
     // PC: transparent page over the app background, glass header (no black slab)
     val pageBg = if (PlatformUI.transparentScreens) Color.Transparent else MaterialTheme.colorScheme.background
     Column(Modifier.fillMaxSize().background(pageBg).imePadding()) {
+        BackHandler(enabled = selected.isNotEmpty()) { selected.clear() }
+        if (selected.isNotEmpty()) SelectionBar(
+            count = selected.size,
+            canCopy = messages.any { it.id in selected && it.body.isNotBlank() },
+            onClose = { selected.clear() },
+            onCopy = {
+                copyText(context, messages.filter { it.id in selected && it.body.isNotBlank() }.joinToString("\n") { it.body })
+                nav.toast(if (selected.size == 1) "Messaggio copiato" else "Messaggi copiati"); selected.clear()
+            },
+            onDelete = { confirmDelete = true },
+        ) else
         // header
         Row(
             Modifier.fillMaxWidth().then(if (PlatformUI.transparentScreens) Modifier.padding(top = 8.dp).glass(RoundedCornerShape(18.dp))
@@ -286,7 +348,16 @@ fun ChatScreen(friendId: String) {
             if (messages.isEmpty()) item {
                 EmptyState("💬", "Inizia la conversazione", "Scrivi qualcosa o mandagli il brano che stai ascoltando.")
             }
-            items(messages, key = { it.id }) { m -> Bubble(m, mine = m.senderId == me, myId = me) }
+            items(messages.filter { it.id !in hidden }, key = { it.id }) { m ->
+                Bubble(
+                    m, mine = m.senderId == me, myId = me,
+                    selecting = selected.isNotEmpty(), isSelected = m.id in selected,
+                    onSelect = {
+                        if (m.pending) return@Bubble
+                        if (m.id in selected) selected.remove(m.id) else selected.add(m.id)
+                    }
+                )
+            }
         }
 
         // composer
@@ -342,10 +413,105 @@ fun ChatScreen(friendId: String) {
             }
         }
     }
+
+    if (confirmDelete) {
+        val chosen = messages.filter { it.id in selected }
+        val allMine = chosen.all { it.senderId == me }
+        androidx.compose.material3.AlertDialog(
+            onDismissRequest = { confirmDelete = false },
+            title = { Text(if (chosen.size == 1) "Eliminare il messaggio?" else "Eliminare ${chosen.size} messaggi?") },
+            text = {
+                Text(
+                    if (allMine) "Spariscono dalla chat, anche per ${friend?.name ?: "il tuo amico"}."
+                    else "I tuoi messaggi spariscono anche per ${friend?.name ?: "il tuo amico"}; i suoi solo da questo dispositivo."
+                )
+            },
+            confirmButton = {
+                androidx.compose.material3.TextButton(onClick = {
+                    confirmDelete = false
+                    val list = chosen
+                    selected.clear()
+                    messages.removeAll { m -> list.any { it.id == m.id } }
+                    scope.launch {
+                        runCatching { app.social.deleteMessages(list) }
+                            .onSuccess { n ->
+                                val mine = list.count { it.senderId == me }
+                                nav.toast(
+                                    if (mine > 0 && n == 0) "Eliminato da questo dispositivo"
+                                    else if (list.size == 1) "Messaggio eliminato" else "Messaggi eliminati"
+                                )
+                            }
+                            .onFailure { nav.toast(it.message ?: "Non è stato possibile eliminarli") }
+                    }
+                }) { Text("Elimina", color = MaterialTheme.colorScheme.error) }
+            },
+            dismissButton = { androidx.compose.material3.TextButton(onClick = { confirmDelete = false }) { Text("Annulla") } },
+        )
+    }
 }
 
 @Composable
-private fun Bubble(m: Message, mine: Boolean, myId: String?) {
+private fun SelectionBar(count: Int, canCopy: Boolean, onClose: () -> Unit, onCopy: () -> Unit, onDelete: () -> Unit) {
+    Row(
+        Modifier.fillMaxWidth().then(if (PlatformUI.transparentScreens) Modifier.padding(top = 8.dp).glass(RoundedCornerShape(18.dp))
+            else Modifier.background(LocalVibes.current.card)).statusBarsPadding().padding(4.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        IconButton(onClick = onClose) { Icon(Icons.Rounded.Close, "Annulla") }
+        Text(if (count == 1) "1 selezionato" else "$count selezionati", style = MaterialTheme.typography.titleMedium, modifier = Modifier.weight(1f))
+        if (canCopy) IconButton(onClick = onCopy) { Icon(Icons.Rounded.ContentCopy, "Copia") }
+        IconButton(onClick = onDelete) { Icon(Icons.Rounded.Delete, "Elimina") }
+    }
+}
+
+/**
+ * Long press (or right click on PC) selects a message; while something is selected a tap selects or
+ * deselects. Watched in the Initial pass so it also works on songs, photos and voice notes, whose
+ * own tap handlers would otherwise take the gesture; after a long press the rest of the gesture is
+ * consumed, so the song doesn't also start.
+ */
+private fun Modifier.selectGestures(selecting: Boolean, onSelect: () -> Unit, onLongPress: () -> Unit) =
+    pointerInput(selecting) {
+        awaitEachGesture {
+            val down = awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Initial)
+            if (selecting) {
+                while (true) {
+                    val e = awaitPointerEvent(PointerEventPass.Initial)
+                    val c = e.changes.firstOrNull { it.id == down.id } ?: break
+                    if (!c.pressed) { c.consume(); onSelect(); break }   // consumed: the song/photo doesn't open
+                    if ((c.position - down.position).getDistance() > viewConfiguration.touchSlop) break   // scrolling
+                }
+                return@awaitEachGesture
+            }
+            val rightClick = currentEvent.buttons.isSecondaryPressed
+            // true = the finger lifted or moved before the long-press time: not a long press
+            val ended = !rightClick && (withTimeoutOrNull(viewConfiguration.longPressTimeoutMillis) {
+                var done = false
+                while (!done) {
+                    val e = awaitPointerEvent(PointerEventPass.Initial)
+                    val c = e.changes.firstOrNull { it.id == down.id }
+                    done = c == null || !c.pressed || (c.position - down.position).getDistance() > viewConfiguration.touchSlop
+                }
+                true
+            } ?: false)
+            if (rightClick || !ended) {
+                onLongPress()
+                // swallow the rest of this touch: no tap on the song/photo underneath, no scroll
+                while (true) {
+                    val e = awaitPointerEvent(PointerEventPass.Initial)
+                    e.changes.forEach { it.consume() }
+                    if (e.changes.none { it.pressed }) break
+                }
+            }
+        }
+    }
+
+@Composable
+private fun Bubble(
+    m: Message, mine: Boolean, myId: String?,
+    selecting: Boolean = false, isSelected: Boolean = false, onSelect: () -> Unit = {},
+) {
+    val haptic = androidx.compose.ui.platform.LocalHapticFeedback.current
     val app = LocalApp.current
     val nav = app.nav
     val anim = remember(m.id) { Animatable(if (m.pending || (m.createdAt != null && isRecent(m.createdAt))) 0f else 1f) }
@@ -356,7 +522,15 @@ private fun Bubble(m: Message, mine: Boolean, myId: String?) {
         topStart = 18.dp, topEnd = 18.dp,
         bottomStart = if (mine) 18.dp else 4.dp, bottomEnd = if (mine) 4.dp else 18.dp
     )
-    Row(Modifier.fillMaxWidth(), horizontalArrangement = if (mine) Arrangement.End else Arrangement.Start) {
+    Row(
+        Modifier.fillMaxWidth().clip(RoundedCornerShape(10.dp))
+            .background(if (isSelected) MaterialTheme.colorScheme.primary.copy(alpha = 0.22f) else Color.Transparent)
+            .selectGestures(selecting, onSelect) {
+                haptic.performHapticFeedback(androidx.compose.ui.hapticfeedback.HapticFeedbackType.LongPress)
+                onSelect()
+            },
+        horizontalArrangement = if (mine) Arrangement.End else Arrangement.Start
+    ) {
         Column(
             Modifier.widthIn(max = if (PlatformUI.isDesktop) 560.dp else 290.dp)
                 .graphicsLayer {
