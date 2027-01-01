@@ -272,6 +272,8 @@ class MusicEngine(
         // are added in reverse so they end up in the original order
         val groups = songs.groupBy { it.ext }.entries.toList()
         (if (next) groups.asReversed() else groups).forEach { (ext, l) -> player.addToQueue(ext, l.map { it.toTrack() }, next) }
+        // remembered so that "previous" doesn't rebuild the queue and throw these songs away (see [previous])
+        session = session?.copy(handQueued = true)
         return when {
             next && songs.size == 1 -> "Partirà dopo questo brano"
             next -> "${songs.size} brani partiranno dopo questo"
@@ -344,7 +346,11 @@ class MusicEngine(
      * since: so on the tapped song it restarted it instead of going back. Bug from friends:
      * "quando mandi indietro non riparte la canzone precedente ma quella che stai ascoltando".
      */
-    private data class Session(val list: List<SongRef>, val start: Int, val ctx: VibesPlaylist?, val shuffled: Boolean)
+    private data class Session(
+        val list: List<SongRef>, val start: Int, val ctx: VibesPlaylist?, val shuffled: Boolean,
+        /** Songs were put in the queue by hand ("Riproduci dopo" / "Aggiungi alla coda") since [playAll]. */
+        val handQueued: Boolean = false,
+    )
     @Volatile private var session: Session? = null
 
     private fun currentKey(): String? =
@@ -363,7 +369,11 @@ class MusicEngine(
         // Same rule as Spotify/Apple Music: after 3 s "previous" restarts the song. In the first 3 s,
         // on the song that was tapped (nothing played before it in this queue), go to the song that
         // precedes it in the playlist by rebuilding the queue one step earlier.
-        if (s != null && key != null && position() <= 3_000 && s.start > 0 && s.list.getOrNull(s.start)?.key == key) {
+        //
+        // ⚠️ NOT when songs were queued by hand: the rebuilt queue is the playlist alone, so a playlist
+        // put "dopo il brano attuale" vanished and, after the current song, the old playlist went on
+        // ("finito il brano ritorna alla playlist precedente"). Then "previous" restarts the song.
+        if (s != null && key != null && !s.handQueued && position() <= 3_000 && s.start > 0 && s.list.getOrNull(s.start)?.key == key) {
             val idx = s.start - 1
             session = s.copy(start = idx)
             player.setQueue(s.list[idx].ext, s.list.map { it.toTrack() }, idx, null, contextStart = true)
